@@ -23,7 +23,7 @@ export const PrivacyPolicyPage: React.FC = () => {
           {language === 'hi' ? 'गोपनीयता नीति' : language === 'ur' ? 'پرائیویسی پالیسی' : 'Privacy Policy'}
         </h1>
         <p className="text-sm text-slate-500">
-          {language === 'hi' ? 'अंतिम अपडेट:' : language === 'ur' ? 'آخری اپڈیٹ:' : 'Last Updated:'} {new Date().toLocaleDateString()}
+          {language === 'hi' ? 'अंतिम अपडेट:' : language === 'ur' ? 'آخری اپڈیٹ:' : 'Last Updated:'} 10 Nov 2026
         </p>
       </div>
 

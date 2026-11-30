@@ -19,7 +19,8 @@ import {
   RotateCcw,
   Layers,
   AlertTriangle,
-  Filter
+  Filter,
+  Video
 } from 'lucide-react';
 import { useAppState } from '../../providers/AppStateProvider';
 import { updateCampaignStatus, deleteCampaign } from '../../services/campaignService';
@@ -730,6 +731,14 @@ export const CampaignsTab: React.FC<CampaignsTabProps> = ({
                         <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 bg-amber-100 dark:bg-amber-950 px-2 py-0.5 rounded border border-amber-200 dark:border-amber-800 flex items-center gap-1">
                           <Clock className="w-3 h-3" />
                           <span>{tr('स्वीकृति लंबित', 'زیر التواء', 'Pending')}</span>
+                        </span>
+                      )}
+
+                      {/* Video Badge */}
+                      {(c.videoUrl || c.video_url) && (
+                        <span className="text-[10px] font-bold tracking-wider text-indigo-700 dark:text-indigo-300 bg-indigo-100 dark:bg-indigo-950 px-2 py-0.5 rounded border border-indigo-200 dark:border-indigo-800 flex items-center gap-1">
+                          <Video className="w-2.5 h-2.5" />
+                          <span>{tr('वीडियो', 'ویڈیو', 'Video')}</span>
                         </span>
                       )}
                     </div>

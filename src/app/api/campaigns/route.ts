@@ -65,18 +65,24 @@ export async function GET(request: Request) {
       return timeB - timeA;
     });
 
-    // Compute dynamic days_left and resolve created_by and created_date
+    // Compute dynamic days_left and resolve created_by, created_date, and video_url
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     results = results.map((camp: any) => {
       let campCreatedBy = camp.created_by || camp.createdBy;
       let campCreatedDate = camp.created_date || camp.createdDate;
-      if ((!campCreatedBy || !campCreatedDate) && Array.isArray(camp.documents)) {
-        const meta = camp.documents.find((d: any) => d && d.title === '__meta__');
-        if (meta) {
-          if (!campCreatedBy && meta.created_by) campCreatedBy = meta.created_by;
-          if (!campCreatedDate && meta.created_date) campCreatedDate = meta.created_date;
-        }
+      const meta = Array.isArray(camp.documents)
+        ? camp.documents.find((d: any) => d && d.title === '__meta__')
+        : null;
+      if ((!campCreatedBy || !campCreatedDate) && meta) {
+        if (!campCreatedBy && meta.created_by) campCreatedBy = meta.created_by;
+        if (!campCreatedDate && meta.created_date) campCreatedDate = meta.created_date;
+      }
+
+      const hasColumnVideoUrl = camp.video_url !== undefined && camp.video_url !== null;
+      let campVideoUrl = hasColumnVideoUrl ? String(camp.video_url) : String(camp.videoUrl || '');
+      if (!hasColumnVideoUrl && !campVideoUrl && meta?.video_url) {
+        campVideoUrl = String(meta.video_url);
       }
 
       let daysLeftVal = 30;
@@ -101,6 +107,7 @@ export async function GET(request: Request) {
         ...camp,
         created_by: campCreatedBy || 'admin',
         created_date: campCreatedDate || (camp.created_at ? new Date(camp.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })),
+        video_url: campVideoUrl,
         days_left: daysLeftVal,
       };
     });
@@ -134,6 +141,34 @@ function formatImagesToJsonb(urls: unknown): Record<string, string> {
   return obj;
 }
 
+const OPTIONAL_CAMPAIGN_COLUMNS = ['created_by', 'created_date', 'video_url'] as const;
+
+/**
+ * Retries a Supabase write after stripping any optional column that does not exist yet in the target schema.
+ */
+async function executeWithMissingColumnFallback<T>(
+  initialPayload: Record<string, any>,
+  runner: (payload: Record<string, any>) => Promise<{ data: T | null; error: any }>
+): Promise<{ data: T | null; error: any; strippedColumns: string[] }> {
+  const workingPayload = { ...initialPayload };
+  const strippedColumns: string[] = [];
+  let result = await runner(workingPayload);
+
+  for (let attempt = 0; attempt < OPTIONAL_CAMPAIGN_COLUMNS.length && result.error; attempt++) {
+    const errMsg = String(result.error.message || '');
+    const missingCol = OPTIONAL_CAMPAIGN_COLUMNS.find(
+      (col) => col in workingPayload && errMsg.includes(col)
+    );
+    if (!missingCol) break;
+
+    delete workingPayload[missingCol];
+    strippedColumns.push(missingCol);
+    result = await runner(workingPayload);
+  }
+
+  return { ...result, strippedColumns };
+}
+
 export async function POST(request: Request) {
   try {
     const body = await request.json();
@@ -144,10 +179,20 @@ export async function POST(request: Request) {
 
     const createdBy = body.createdBy || body.created_by || 'admin';
     const createdDate = body.createdDate || body.created_date || new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    const videoUrl = String(body.videoUrl ?? body.video_url ?? '').trim();
 
-    // Store createdBy & createdDate inside documents JSONB as __meta__ so they persist even if table columns don't exist
+    // Store createdBy, createdDate & video_url inside documents JSONB as __meta__ so they persist even if table columns don't exist yet
     const userDocs = Array.isArray(body.documents) ? body.documents : [];
-    const metaDoc = { title: '__meta__', url: '#', verifiedBy: 'System', created_by: createdBy, created_date: createdDate };
+    const metaDoc: Record<string, any> = {
+      title: '__meta__',
+      url: '#',
+      verifiedBy: 'System',
+      created_by: createdBy,
+      created_date: createdDate,
+    };
+    if (videoUrl) {
+      metaDoc.video_url = videoUrl;
+    }
     const documentsWithMeta = [
       ...userDocs.filter((d: any) => d && d.title !== '__meta__'),
       metaDoc,
@@ -177,6 +222,7 @@ export async function POST(request: Request) {
       is_fitrah_eligible: body.isFitrahEligible !== undefined ? body.isFitrahEligible : false,
       is_urgent: body.isUrgent !== undefined ? body.isUrgent : false,
       main_image: mainImageJsonb,
+      video_url: videoUrl,
       story: body.story,
       documents: documentsWithMeta,
       created_by: createdBy,
@@ -185,41 +231,38 @@ export async function POST(request: Request) {
       status: body.status || 'active',
     };
 
-    let { data, error } = await supabaseAdmin
-      .from('campaigns')
-      .insert(newCampaign)
-      .select()
-      .single();
-
-    // Fallback if schema does not have created_by or created_date columns
-    if (error && (error.message?.includes('created_by') || error.message?.includes('created_date'))) {
-      const fallbackPayload = { ...newCampaign };
-      if (error.message.includes('created_by')) delete fallbackPayload.created_by;
-      if (error.message.includes('created_date')) delete fallbackPayload.created_date;
-      const retryRes = await supabaseAdmin
-        .from('campaigns')
-        .insert(fallbackPayload)
-        .select()
-        .single();
-      if (!retryRes.error) {
-        data = { ...retryRes.data, created_by: createdBy, created_date: createdDate };
-        error = null;
-      }
-    }
+    const { data, error, strippedColumns } = await executeWithMissingColumnFallback(
+      newCampaign,
+      async (payload) =>
+        supabaseAdmin
+          .from('campaigns')
+          .insert(payload)
+          .select()
+          .single()
+    );
 
     if (error) {
       console.error('Supabase error inserting campaign:', error);
       // Fallback return created object if DB insert failed
-      return NextResponse.json({ success: true, data: { ...newCampaign, created_by: createdBy, created_date: createdDate }, warning: error.message });
+      return NextResponse.json({
+        success: true,
+        data: { ...newCampaign, created_by: createdBy, created_date: createdDate, video_url: videoUrl },
+        warning: error.message,
+      });
     }
 
     const resData = {
       ...(data || newCampaign),
-      created_by: data?.created_by || createdBy,
-      created_date: data?.created_date || createdDate,
+      created_by: (data as any)?.created_by || createdBy,
+      created_date: (data as any)?.created_date || createdDate,
+      video_url: (data as any)?.video_url !== undefined ? (data as any).video_url : videoUrl,
     };
 
-    return NextResponse.json({ success: true, data: resData });
+    return NextResponse.json({
+      success: true,
+      data: resData,
+      ...(strippedColumns.includes('video_url') ? { videoColumnMissing: true } : {}),
+    });
   } catch (err: any) {
     console.error('Error in POST /api/campaigns:', err);
     return NextResponse.json(
@@ -236,12 +279,18 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ success: false, error: 'Campaign ID is required' }, { status: 400 });
     }
 
-    // Fetch existing campaign first to check status transition
-    const { data: existingCamp, error: fetchError } = await supabaseAdmin
+    // Fetch existing campaign first to check status transition & existing metadata
+    const { data: existingCamp } = await supabaseAdmin
       .from('campaigns')
       .select('status, community_id, documents')
       .eq('id', body.id)
       .maybeSingle();
+
+    const hasVideoUpdate = body.videoUrl !== undefined || body.video_url !== undefined;
+    const nextVideoUrl = hasVideoUpdate ? String(body.videoUrl ?? body.video_url ?? '').trim() : undefined;
+
+    const existingDocs = Array.isArray(existingCamp?.documents) ? existingCamp.documents : [];
+    const existingMeta = existingDocs.find((d: any) => d && d.title === '__meta__') || {};
 
     const updatePayload: any = {};
     if (body.status !== undefined) updatePayload.status = body.status;
@@ -268,6 +317,9 @@ export async function PATCH(request: Request) {
       const rawImages = [body.mainImage, ...(body.galleryImages || [])].filter(Boolean);
       updatePayload.main_image = formatImagesToJsonb(rawImages.length > 0 ? rawImages : body.main_image);
     }
+    if (hasVideoUpdate) {
+      updatePayload.video_url = nextVideoUrl;
+    }
     if (body.story !== undefined) updatePayload.story = body.story;
     if (body.createdBy !== undefined || body.created_by !== undefined) {
       updatePayload.created_by = body.createdBy || body.created_by;
@@ -275,15 +327,25 @@ export async function PATCH(request: Request) {
     if (body.createdDate !== undefined || body.created_date !== undefined) {
       updatePayload.created_date = body.createdDate || body.created_date;
     }
-    if (body.documents !== undefined) {
-      const userDocs = Array.isArray(body.documents) ? body.documents : [];
-      const metaDoc = {
+    if (body.documents !== undefined || hasVideoUpdate) {
+      const userDocs = body.documents !== undefined
+        ? (Array.isArray(body.documents) ? body.documents : [])
+        : existingDocs;
+      const metaDoc: Record<string, any> = {
+        ...existingMeta,
         title: '__meta__',
         url: '#',
         verifiedBy: 'System',
-        created_by: body.createdBy || body.created_by || 'admin',
-        created_date: body.createdDate || body.created_date || new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+        created_by: body.createdBy || body.created_by || existingMeta.created_by || 'admin',
+        created_date: body.createdDate || body.created_date || existingMeta.created_date || new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
       };
+      if (hasVideoUpdate) {
+        if (nextVideoUrl) {
+          metaDoc.video_url = nextVideoUrl;
+        } else {
+          delete metaDoc.video_url;
+        }
+      }
       updatePayload.documents = [
         ...userDocs.filter((d: any) => d && d.title !== '__meta__'),
         metaDoc,
@@ -298,28 +360,16 @@ export async function PATCH(request: Request) {
       updatePayload.end_date = d.toISOString().split('T')[0];
     }
 
-    let { data, error } = await supabaseAdmin
-      .from('campaigns')
-      .update(updatePayload)
-      .eq('id', body.id)
-      .select()
-      .maybeSingle();
-
-    if (error && (error.message?.includes('created_by') || error.message?.includes('created_date'))) {
-      const fallbackPayload = { ...updatePayload };
-      if (error.message.includes('created_by')) delete fallbackPayload.created_by;
-      if (error.message.includes('created_date')) delete fallbackPayload.created_date;
-      const retry = await supabaseAdmin
-        .from('campaigns')
-        .update(fallbackPayload)
-        .eq('id', body.id)
-        .select()
-        .maybeSingle();
-      if (!retry.error) {
-        data = retry.data;
-        error = null;
-      }
-    }
+    const { data, error, strippedColumns } = await executeWithMissingColumnFallback(
+      updatePayload,
+      async (payload) =>
+        supabaseAdmin
+          .from('campaigns')
+          .update(payload)
+          .eq('id', body.id)
+          .select()
+          .maybeSingle()
+    );
 
     if (error || !data) {
       console.warn('Supabase error updating campaign (or not found):', error?.message || 'No row found');
@@ -353,7 +403,16 @@ export async function PATCH(request: Request) {
       }
     }
 
-    return NextResponse.json({ success: true, data });
+    const resData = {
+      ...(data as any),
+      ...(hasVideoUpdate && (data as any).video_url === undefined ? { video_url: nextVideoUrl } : {}),
+    };
+
+    return NextResponse.json({
+      success: true,
+      data: resData,
+      ...(strippedColumns.includes('video_url') ? { videoColumnMissing: true } : {}),
+    });
   } catch (err: any) {
     console.error('Error in PATCH /api/campaigns:', err);
     return NextResponse.json({ success: false, error: err?.message || 'Failed to update campaign' }, { status: 500 });

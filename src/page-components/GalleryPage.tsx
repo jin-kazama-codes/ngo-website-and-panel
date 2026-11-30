@@ -39,19 +39,28 @@ const DynamicGalleryCard: React.FC<{ rawP: GalleryPhoto }> = ({ rawP }) => {
   );
 };
 
-export const GalleryPage: React.FC = () => {
-  const { t } = useLanguage();
-  const [photos, setPhotos] = useState<GalleryPhoto[]>([]);
-  const [loading, setLoading] = useState(true);
+interface GalleryPageProps {
+  initialPhotos?: GalleryPhoto[];
+}
+
+export const GalleryPage: React.FC<GalleryPageProps> = ({ initialPhotos }) => {
+  const { t, language } = useLanguage();
+  const [photos, setPhotos] = useState<GalleryPhoto[]>(initialPhotos ?? []);
+  const [loading, setLoading] = useState(initialPhotos === undefined);
   const [currentPage, setCurrentPage] = useState(1);
   const ITEMS_PER_PAGE = 6;
 
   useEffect(() => {
     getGalleryPhotos()
-      .then(data => setPhotos(data.filter(p => !p.status || p.status === 'approved')))
+      .then((data) => {
+        const approved = data.filter((p) => !p.status || p.status === 'approved');
+        if (approved.length > 0 || initialPhotos === undefined) {
+          setPhotos(approved);
+        }
+      })
       .catch(console.error)
       .finally(() => setLoading(false));
-  }, []);
+  }, [initialPhotos]);
 
   const totalPages = Math.ceil(photos.length / ITEMS_PER_PAGE);
   const paginatedPhotos = photos.slice(0, currentPage * ITEMS_PER_PAGE);
@@ -82,6 +91,14 @@ export const GalleryPage: React.FC = () => {
           {[1, 2, 3, 4].map((i) => (
             <CardSkeleton key={i} />
           ))}
+        </div>
+      ) : paginatedPhotos.length === 0 ? (
+        <div className="bg-white rounded-3xl border border-slate-100 shadow-sm text-center py-14 px-6 text-sm text-slate-500 font-semibold">
+          {language === 'hi'
+            ? 'ज़मीनी सेवा कार्यों की तस्वीरें शीघ्र ही यहाँ जोड़ी जाएंगी।'
+            : language === 'ur'
+              ? 'فلاحی کاموں کی تصاویر جلد یہاں شامل کی جائیں گی۔'
+              : 'Field relief photos and community drive highlights will be published here shortly.'}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-6">

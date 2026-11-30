@@ -117,12 +117,35 @@ export function calculateDaysLeft(row: Record<string, unknown>): number {
   return 30;
 }
 
-function mapRow(row: Record<string, unknown>): Campaign {
+export function extractVideoUrl(
+  row: Record<string, unknown>,
+  metaDoc?: Record<string, unknown> | null
+): string {
+  const hasColumnValue = row.video_url !== undefined && row.video_url !== null;
+  const raw = hasColumnValue
+    ? row.video_url
+    : (row.videoUrl ?? metaDoc?.video_url ?? '');
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (
+    trimmed.length <= 5 ||
+    trimmed === '#' ||
+    trimmed.startsWith('file://') ||
+    trimmed.startsWith('content://') ||
+    trimmed.startsWith('ph://')
+  ) {
+    return '';
+  }
+  return trimmed;
+}
+
+export function mapCampaignRow(row: Record<string, unknown>): Campaign {
   const { mainImage, galleryImages } = extractImages(row);
 
   const rawDocs = ((row.documents ?? row.documents) as any[]) || [];
   const metaDoc = Array.isArray(rawDocs) ? rawDocs.find((d: any) => d && d.title === '__meta__') : null;
   const cleanDocs = Array.isArray(rawDocs) ? rawDocs.filter((d: any) => d && d.title !== '__meta__') : [];
+  const videoUrl = extractVideoUrl(row, metaDoc);
 
   const createdBy = (row.created_by || row.createdBy || metaDoc?.created_by || 'admin') as string;
   const createdDate = (
@@ -156,6 +179,8 @@ function mapRow(row: Record<string, unknown>): Campaign {
     isUrgent: Boolean(row.isUrgent ?? row.is_urgent ?? false),
     mainImage,
     galleryImages,
+    videoUrl,
+    video_url: videoUrl,
     story: (row.story as string) || '',
     documents: cleanDocs,
     createdDate,
@@ -202,7 +227,7 @@ export async function getCampaigns(filters?: {
     const res = await fetch(`/api/campaigns?${params.toString()}`);
     if (!res.ok) throw new Error(`HTTP error ${res.status}`);
     const json = await res.json();
-    const mapped = (json.data || []).map(mapRow);
+    const mapped = (json.data || []).map(mapCampaignRow);
     return sortCampaignsByLatest(mapped);
   } catch (err) {
     console.error('getCampaigns error:', err);
@@ -230,7 +255,7 @@ export async function getEmergencyCampaigns(filters?: { status?: string }): Prom
     const json = await res.json();
     const data = json.data || [];
 
-    return data.map(mapEmergencyRow);
+    return data.map(mapEmergencyCampaignRow);
   } catch (err) {
     console.error('getEmergencyCampaigns error:', err);
     return [];
@@ -247,7 +272,7 @@ export async function createCampaign(campaign: Omit<Campaign, 'id'>): Promise<Ca
   const json = await res.json();
   if (!json.success && !json.data) throw new Error(json.error || 'Failed to create campaign');
   if (json.warning) throw new Error(json.warning);
-  return mapRow(json.data);
+  return mapCampaignRow(json.data);
 }
 export async function updateCampaign(id: string, updates: Partial<Campaign>): Promise<Campaign> {
   const payload = { id, ...updates };
@@ -260,7 +285,7 @@ export async function updateCampaign(id: string, updates: Partial<Campaign>): Pr
   const json = await res.json();
   if (!json.success && !json.data) throw new Error(json.error || 'Failed to update campaign');
   if (json.warning) throw new Error(json.warning);
-  return mapRow(json.data);
+  return mapCampaignRow(json.data);
 }
 export async function updateCampaignRaised(
   id: string,
@@ -315,10 +340,10 @@ export async function updateCampaignStatus(
   if (!json.success && !json.data) throw new Error(json.error || 'Failed to update campaign');
   if (json.warning) throw new Error(json.warning);
 
-  return isEmergency ? mapEmergencyRow(json.data) : mapRow(json.data);
+  return isEmergency ? mapEmergencyCampaignRow(json.data) : mapCampaignRow(json.data);
 }
 
-function mapEmergencyRow(row: any): Campaign {
+export function mapEmergencyCampaignRow(row: any): Campaign {
   const { mainImage, galleryImages } = extractImages(row);
 
   return {

@@ -143,13 +143,14 @@ const organizationSchema = {
   },
   contactPoint: {
     '@type': 'ContactPoint',
+    telephone: '+91-82180-17226',
+    email: 'info@mfcttrust.com',
     contactType: 'customer support',
     availableLanguage: ['Hindi', 'Urdu', 'English'],
   },
   sameAs: [
-    'https://www.facebook.com/mfctindia',
-    'https://www.instagram.com/mfct_india',
-    'https://twitter.com/MFCT_India',
+    'https://www.facebook.com/mfcttrust',
+    'https://www.instagram.com/mfcttrust',
   ],
   nonprofitStatus: 'Section8Company',
 };
@@ -219,7 +220,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             letterSpacing: '0.05em',
             fontFamily: 'monospace',
           }}>
-            ⚠️ DEV ENVIRONMENT — Using <code style={{background:'rgba(0,0,0,0.15)',padding:'0 4px',borderRadius:'3px'}}>dev</code> schema — Dummy Data Only — Changes won&apos;t affect production
+            ⚠️ DEV ENVIRONMENT — Using <code style={{ background: 'rgba(0,0,0,0.15)', padding: '0 4px', borderRadius: '3px' }}>dev</code> schema — Dummy Data Only — Changes won&apos;t affect production
           </div>
         )}
         <LanguageProvider>

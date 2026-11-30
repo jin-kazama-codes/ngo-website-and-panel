@@ -1,6 +1,9 @@
 import type { Metadata } from 'next';
 import { AppStateProvider } from '../../providers/AppStateProvider';
 import { TestimonialsPage } from '../../page-components/TestimonialsPage';
+import { getServerTestimonials } from '../../lib/serverData';
+
+export const revalidate = 60;
 
 export const metadata: Metadata = {
   title: 'सफलता की कहानियां — MFCT Member & Donor Testimonials',
@@ -16,10 +19,11 @@ export const metadata: Metadata = {
   },
 };
 
-export default function Testimonials() {
+export default async function Testimonials() {
+  const initialTestimonials = await getServerTestimonials();
   return (
     <AppStateProvider isPublicLayout currentPage="testimonials">
-      <TestimonialsPage />
+      <TestimonialsPage initialTestimonials={initialTestimonials} />
     </AppStateProvider>
   );
 }

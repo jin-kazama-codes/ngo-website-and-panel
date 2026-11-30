@@ -8,6 +8,7 @@ import {
   Donation,
   Community,
   AccountDetails,
+  VideoUpload,
 } from "../types";
 import {
   getCampaigns,
@@ -23,9 +24,11 @@ import {
 } from "../services/contactService";
 import { getUsers } from "../services/userService";
 import { getAccountDetails } from "../services/adminService";
+import { getVideoUploads, filterHomeVideos } from "../services/videoService";
 import { CampaignCard } from "../components/CampaignCard";
 import { CampaignSkeleton } from "../components/CampaignSkeleton";
 import { MembershipBanner } from "../components/MembershipBanner";
+import { HomeVideosSection } from "../components/HomeVideosSection";
 import {
   Heart,
   UserPlus,
@@ -87,6 +90,7 @@ import { useLanguage } from "../context/LanguageContext";
 import { useRouter } from "next/navigation";
 import { useAppState } from "../providers/AppStateProvider";
 import Link from "next/link";
+import type { HomeInitialData } from "../lib/serverData";
 import {
   translateTestimonial,
   translateDonorName,
@@ -377,6 +381,7 @@ interface HomePageProps {
   showRegistrationCta?: boolean;
   onNavigatePage: (page: string) => void;
   onOpenZakatCalc?: () => void;
+  initialData?: HomeInitialData;
 }
 
 export const HomePage: React.FC<HomePageProps> = ({
@@ -385,6 +390,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   showRegistrationCta = true,
   onNavigatePage,
   onOpenZakatCalc,
+  initialData,
 }) => {
   const router = useRouter();
   const { t, language } = useLanguage();
@@ -400,18 +406,35 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [newsletterEmail, setNewsletterEmail] = useState("");
   const [newsletterSubscribed, setNewsletterSubscribed] = useState(false);
 
-  // Live DB data states
-  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
-  const [testimonials, setTestimonials] = useState<Testimonial[]>([]);
-  const [stories, setStories] = useState<CommunityStory[]>([]);
-  const [recentDonations, setRecentDonations] = useState<Donation[]>([]);
-  const [communities, setCommunities] = useState<Community[]>([]);
-  const [realTotalMembers, setRealTotalMembers] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [accountDetails, setAccountDetails] = useState<AccountDetails | null>(
-    null,
+  // Live DB data states (hydrated from SSR initialData when available)
+  const [campaigns, setCampaigns] = useState<Campaign[]>(
+    initialData?.campaigns ?? [],
   );
-  const [accountDetailsLoading, setAccountDetailsLoading] = useState(true);
+  const [testimonials, setTestimonials] = useState<Testimonial[]>(
+    initialData?.testimonials ?? [],
+  );
+  const [stories, setStories] = useState<CommunityStory[]>(
+    initialData?.stories ?? [],
+  );
+  const [recentDonations, setRecentDonations] = useState<Donation[]>(
+    initialData?.recentDonations ?? [],
+  );
+  const [communities, setCommunities] = useState<Community[]>(
+    initialData?.communities ?? [],
+  );
+  const [realTotalMembers, setRealTotalMembers] = useState(
+    initialData?.totalMembersCount ?? 0,
+  );
+  const [loading, setLoading] = useState(!initialData);
+  const [accountDetails, setAccountDetails] = useState<AccountDetails | null>(
+    initialData?.accountDetails?.[0] ?? null,
+  );
+  const [videos, setVideos] = useState<VideoUpload[]>(() =>
+    filterHomeVideos(initialData?.videos ?? []),
+  );
+  const [accountDetailsLoading, setAccountDetailsLoading] = useState(
+    !initialData?.accountDetails?.[0]?.qr_code_url,
+  );
   const [qrImageLoaded, setQrImageLoaded] = useState(false);
 
   const [contactName, setContactName] = useState("");
@@ -421,17 +444,6 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   // ─── Hero Carousel Background Images ─────────────────────────────────────
   const [currentSlide, setCurrentSlide] = useState(0);
-
-  useEffect(() => {
-    getAccountDetails()
-      .then((data) => {
-        if (data && data.length > 0) {
-          setAccountDetails(data[0]);
-        }
-      })
-      .catch(console.error)
-      .finally(() => setAccountDetailsLoading(false));
-  }, []);
 
   const heroImages = [
     "/hero-slide-1.webp",
@@ -446,6 +458,26 @@ export const HomePage: React.FC<HomePageProps> = ({
     return () => clearInterval(timer);
   }, [heroImages.length]);
 
+  // Fetch account details independently so hero QR code appears immediately
+  useEffect(() => {
+    let isMounted = true;
+    getAccountDetails()
+      .then((acc) => {
+        if (!isMounted) return;
+        if (acc && acc.length > 0) {
+          setAccountDetails(acc[0]);
+        }
+      })
+      .catch((err) => console.error("Error fetching account details:", err))
+      .finally(() => {
+        if (isMounted) setAccountDetailsLoading(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
   useEffect(() => {
     Promise.allSettled([
       getCampaigns({ status: "active" }),
@@ -454,9 +486,9 @@ export const HomePage: React.FC<HomePageProps> = ({
       getRecentDonations(5),
       getCommunities(),
       getUsers(),
-      getAccountDetails(),
+      getVideoUploads(),
     ])
-      .then(([cRes, tRes, sRes, dRes, commRes, uRes, accRes]) => {
+      .then(([cRes, tRes, sRes, dRes, commRes, uRes, vRes]) => {
         if (cRes.status === "fulfilled")
           setCampaigns(sortCampaignsByLatest(cRes.value));
         if (tRes.status === "fulfilled") setTestimonials(tRes.value);
@@ -464,29 +496,14 @@ export const HomePage: React.FC<HomePageProps> = ({
         if (dRes.status === "fulfilled") setRecentDonations(dRes.value);
         if (commRes.status === "fulfilled") setCommunities(commRes.value);
         if (uRes.status === "fulfilled") {
-          console.log(
-            "getUsers result:",
-            uRes.value,
-            "length:",
-            uRes.value.length,
-          );
           setRealTotalMembers(uRes.value.length);
-        } else {
-          console.error("getUsers failed:", uRes.reason);
         }
-        if (
-          accRes.status === "fulfilled" &&
-          accRes.value &&
-          accRes.value.length > 0
-        ) {
-          setAccountDetails(accRes.value[0]);
+        if (vRes.status === "fulfilled" && vRes.value.ok) {
+          setVideos(filterHomeVideos(vRes.value.videos));
         }
-        setAccountDetailsLoading(false);
       })
       .finally(() => setLoading(false));
   }, []);
-
-  console.log("realTotalMembers", realTotalMembers);
 
   const totalMembers =
     realTotalMembers > 0
@@ -604,10 +621,10 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   const faqs = [
     {
-      q: t("home.faq1_q", "How does the ₹50 membership model work?"),
+      q: t("home.faq1_q", "How does the ₹100 membership model work?"),
       a: t(
         "home.faq1_a",
-        "When you pay the nominal ₹50 annual fee, you become a verified member of your local community. This fee builds our solidarity emergency fund.",
+        "When you pay the nominal ₹100 annual fee, you become a verified member of your local community. This fee builds our solidarity emergency fund.",
       ),
     },
     {
@@ -888,21 +905,28 @@ export const HomePage: React.FC<HomePageProps> = ({
 
         {/* Carousel Right Top: Only QR Code (Cropped to Pure QR Code, No Extra Standee Text) */}
         <div className="absolute top-4 sm:top-5 lg:top-7 right-4 sm:right-6 lg:right-8 z-30 hidden sm:block">
-          {accountDetailsLoading ? (
+          {accountDetailsLoading && !accountDetails?.qr_code_url ? (
             <div className="rounded-3xl overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.65)] border-4 border-white w-[170px] sm:w-[200px] lg:w-[230px] aspect-square bg-white relative flex items-center justify-center">
               <QrCodeSkeleton />
             </div>
-          ) : accountDetails?.qr_code_url ? (
+          ) : (accountDetails?.qr_code_url || "https://tyiecstaywsocmqsabhg.supabase.co/storage/v1/object/public/IMAGES/campaigns/1793075871992-tdro7o2ddvj.jpeg") ? (
             <div className="rounded-3xl overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.65)] border-4 border-white w-[170px] sm:w-[200px] lg:w-[230px] aspect-square bg-white transition-transform duration-300 hover:scale-[1.03] relative flex items-center justify-center">
               {!qrImageLoaded && (
-                <div className="absolute inset-0 z-10">
+                <div className="absolute inset-0 z-10 pointer-events-none">
                   <QrCodeSkeleton />
                 </div>
               )}
               <img
-                src={accountDetails.qr_code_url}
+                ref={(el) => {
+                  if (el && el.complete && el.naturalWidth > 0 && !qrImageLoaded) {
+                    setQrImageLoaded(true);
+                  }
+                }}
+                src={accountDetails?.qr_code_url || "https://tyiecstaywsocmqsabhg.supabase.co/storage/v1/object/public/IMAGES/campaigns/1793075871992-tdro7o2ddvj.jpeg"}
                 alt="Donation QR Code"
+                loading="eager"
                 onLoad={() => setQrImageLoaded(true)}
+                onError={() => setQrImageLoaded(true)}
                 className={`w-full h-full object-cover scale-[1.46] pointer-events-none select-none transition-opacity duration-300 ${
                   qrImageLoaded ? "opacity-100" : "opacity-0"
                 }`}
@@ -1203,6 +1227,9 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
         </div>
       </section>
+
+      {/* 2.2 FEATURED VIDEOS SECTION (Shown only when Super/Executive Admin uploads a video) */}
+      <HomeVideosSection videos={videos} />
 
       {/* 2.5 ABOUT MFCT BANNER SECTION */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
@@ -1863,7 +1890,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         )}
       </section>
 
-      {/* 5. BECOME A MEMBER (₹50) HIGHLIGHT SECTION */}
+      {/* 5. BECOME A MEMBER (₹100) HIGHLIGHT SECTION */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <MembershipBanner />
       </section>
@@ -2305,20 +2332,24 @@ export const HomePage: React.FC<HomePageProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           {loading ? (
             [1, 2, 3].map((i) => <HomeTestimonialSkeleton key={i} />)
-          ) : (
+          ) : testimonials.length > 0 ? (
             testimonials.slice(0, 9).map((rawTestimonial) => (
               <HomeTestimonialCard key={rawTestimonial.id} rawTestimonial={rawTestimonial} language={language} />
             ))
+          ) : (
+            <div className="col-span-full text-center py-8 rounded-xl border border-amber-300/20 bg-white/5 text-xs text-amber-100/80">
+              {t('home.no_stories', 'Verified impact stories from beneficiaries and volunteers will appear here shortly.')}
+            </div>
           )}
         </div>
 
         {testimonials.length > 0 && (
           <div className="mt-10 text-center">
             <Link
-              href="/impact-stories"
+              href="/testimonials"
               onClick={(e) => {
                 e.preventDefault();
-                router.push("/impact-stories");
+                router.push("/testimonials");
               }}
               className="mfct-btn-gold py-3 px-6 rounded-xl font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
             >

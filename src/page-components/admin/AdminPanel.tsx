@@ -49,6 +49,7 @@ import {
   Copy,
   Check,
   AlertCircle,
+  Video,
 } from 'lucide-react';
 
 import { KycUpdateModal } from '../../components/KycUpdateModal';
@@ -68,6 +69,7 @@ import { DistrictDashboard } from '../dashboards/DistrictDashboard';
 import { CommunityMembersTab } from './CommunityMembersTab';
 
 import { ManageGallery } from './ManageGallery';
+import { VideoUploadTab } from './VideoUploadTab';
 import { ManageTestimonials } from './ManageTestimonials';
 import { ManageUsers } from './ManageUsers';
 import { MyCommunityTab } from './MyCommunityTab';
@@ -384,6 +386,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           { id: 'users_manage', label: t('admin.tabUsersManage', 'Manage Users'), icon: Users },
           { id: 'teams_manage', label: t('admin.tabTeams', 'Block & City Teams'), icon: Network },
           { id: 'meetings_manage', label: t('admin.tabMeetings', 'Meetings & Minutes'), icon: Calendar },
+          { id: 'video_upload', label: t('admin.tabVideoUpload', 'Video Upload'), icon: Video },
           { id: 'testimonials_manage', label: t('admin.tabTestimonialsManage', 'Impact Stories'), icon: MessageSquareQuote },
           { id: 'gallery_manage', label: t('admin.tabGalleryManage', 'Manage Gallery'), icon: Sparkles },
           { id: 'ContactMessageTab', label: t('admin.tabContactMessages', 'Contact Messages'), icon: MessageSquare },
@@ -404,6 +407,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           { id: 'users_manage', label: t('admin.tabUsersManage', 'Manage Users'), icon: Users },
           { id: 'teams_manage', label: t('admin.tabTeams', 'Block & City Teams'), icon: Network },
           { id: 'meetings_manage', label: t('admin.tabMeetings', 'Meetings & Minutes'), icon: Calendar },
+          { id: 'video_upload', label: t('admin.tabVideoUpload', 'Video Upload'), icon: Video },
           { id: 'testimonials_manage', label: t('admin.tabTestimonialsManage', 'Impact Stories'), icon: MessageSquareQuote },
           { id: 'gallery_manage', label: t('admin.tabGalleryManage', 'Manage Gallery'), icon: Sparkles },
           { id: 'ContactMessageTab', label: t('admin.tabContactMessages', 'Contact Messages'), icon: MessageSquare },
@@ -993,7 +997,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <div className="p-3.5" style={{ borderBottom: '1px solid rgba(200,168,75,0.2)', background: 'rgba(0,0,0,0.25)' }}>
                         <p className="text-sm font-bold text-white truncate">{displayName}</p>
                         <p className="text-xs truncate font-medium mt-0.5" style={{ color: 'var(--mfct-gold)' }}>
-                          {activeUser.email || activeUser.phone || 'member@sevasangam.org'}
+                          {activeUser.email || activeUser.phone || 'info@mfcttrust.com'}
                         </p>
 
                         <div
@@ -1185,6 +1189,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <Communities activeUser={activeUser} currentRole={normalizedRole} />
             )}
             {activeTab === 'users_manage' && <ManageUsers />}
+            {activeTab === 'video_upload' && isSuperOrExecGroup && (
+              <VideoUploadTab activeUser={activeUser} currentRole={normalizedRole} />
+            )}
             {activeTab === 'gallery_manage' && <ManageGallery activeUser={activeUser} currentRole={normalizedRole} />}
             {activeTab === 'testimonials_manage' && <ManageTestimonials activeUser={activeUser} currentRole={normalizedRole} />}
             {activeTab === 'kyc_queue' && (

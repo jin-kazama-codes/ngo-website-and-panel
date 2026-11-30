@@ -23,7 +23,7 @@ export const TermsOfServicePage: React.FC = () => {
           {language === 'hi' ? 'सेवा की शर्तें' : language === 'ur' ? 'شرائط و ضوابط' : 'Terms of Service'}
         </h1>
         <p className="text-sm text-slate-500">
-          {language === 'hi' ? 'अंतिम अपडेट:' : language === 'ur' ? 'آخری اپڈیٹ:' : 'Last Updated:'} {new Date().toLocaleDateString()}
+          {language === 'hi' ? 'अंतिम अपडेट:' : language === 'ur' ? 'آخری اپڈیٹ:' : 'Last Updated:'} 10 Nov 2026
         </p>
       </div>
 

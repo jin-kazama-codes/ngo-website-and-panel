@@ -3,6 +3,9 @@
  */
 import type { Metadata } from 'next';
 import CampaignsClient from './CampaignsClient';
+import { getServerCampaigns } from '../../lib/serverData';
+
+export const revalidate = 60;
 
 export const metadata: Metadata = {
   title: 'सत्यापित सहायता अभियान — MFCT Active Campaigns',
@@ -18,6 +21,7 @@ export const metadata: Metadata = {
   },
 };
 
-export default function Campaigns() {
-  return <CampaignsClient />;
+export default async function Campaigns() {
+  const initialCampaigns = await getServerCampaigns('active');
+  return <CampaignsClient initialCampaigns={initialCampaigns} />;
 }
