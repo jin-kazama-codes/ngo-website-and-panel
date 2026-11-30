@@ -1,6 +1,9 @@
 import type { Metadata } from 'next';
 import { AppStateProvider } from '../../providers/AppStateProvider';
 import { MembersPage } from '../../page-components/MembersPage';
+import { getServerPublicMembers } from '../../lib/serverData';
+
+export const revalidate = 60;
 
 export const metadata: Metadata = {
   title: 'MFCT वैधानिक सदस्य सूची — Official Member Directory',
@@ -16,10 +19,11 @@ export const metadata: Metadata = {
   },
 };
 
-export default function MembersRoute() {
+export default async function MembersRoute() {
+  const initialUsers = await getServerPublicMembers();
   return (
     <AppStateProvider isPublicLayout currentPage="members">
-      <MembersPage />
+      <MembersPage initialUsers={initialUsers} />
     </AppStateProvider>
   );
 }

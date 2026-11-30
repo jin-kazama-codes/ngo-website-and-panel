@@ -26,7 +26,7 @@
 import { Language } from '../context/LanguageContext';
 import { Campaign, Community, Testimonial, CommunityStory } from '../types';
 import { GalleryPhoto } from '../services/galleryService';
-import { lookupDictionary, devanagariToEnglish } from './autoTranslate';
+import { lookupDictionary, devanagariToEnglish, isBrowserTranslationCacheReady } from './autoTranslate';
 
 // ─── STATIC ENUM MAPS (dropdown-selected values only) ────────────────────────
 
@@ -175,7 +175,7 @@ function resolveEnumTranslation(
  * Returns null if not cached or on SSR.
  */
 export function getCachedTranslation(text: string, lang: Language): string | null {
-  if (typeof window === 'undefined' || !text) return null;
+  if (!isBrowserTranslationCacheReady() || !text) return null;
   const trimmed = text.trim();
   if (detectScript(trimmed) === lang) return trimmed;
   try {

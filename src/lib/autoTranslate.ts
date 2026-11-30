@@ -8,6 +8,21 @@ const TRANSLATION_CACHE_KEY = 'mfct_translation_cache_v2';
 
 const inFlightPromises = new Map<string, Promise<string>>();
 let runtimeMemoryCache: Record<string, string> | null = null;
+let browserTranslationCacheReady = false;
+
+/**
+ * Enables synchronous browser localStorage translation cache reads after React hydration completes.
+ */
+export function enableBrowserTranslationCache(): void {
+  browserTranslationCacheReady = true;
+}
+
+/**
+ * Returns true only after client hydration has completed, preventing SSR/client text mismatches.
+ */
+export function isBrowserTranslationCacheReady(): boolean {
+  return typeof window !== 'undefined' && browserTranslationCacheReady;
+}
 
 // Universal High-Accuracy Dictionary for Indian States, Common Locations, Honorifics & Names
 export const AUTO_TRANSLATE_DICTIONARY: Record<string, { hi: string; ur: string; en?: string }> = {
@@ -580,8 +595,12 @@ export function useDynamicTranslatedText(rawText: string | undefined, targetLang
   const text = rawText || '';
   const lang: Language = (['en', 'hi', 'ur'].includes(targetLang) ? targetLang : 'en') as Language;
 
-  // Pre-calculate immediate sync value from script match, dictionary, transliterator, or validated cache
-  const getImmediateValue = (str: string, l: Language): string => {
+  // Pre-calculate immediate sync value from script match, dictionary, transliterator, or post-hydration cache
+  const getImmediateValue = (
+    str: string,
+    l: Language,
+    allowBrowserCache: boolean
+  ): string => {
     if (!str) return '';
     const trimmed = str.trim();
     if (detectScript(trimmed) === l) return trimmed;
@@ -591,11 +610,13 @@ export function useDynamicTranslatedText(rawText: string | undefined, targetLang
     const dict = lookupDictionary(trimmed, l);
     if (dict) return dict;
 
-    // Cache check
-    const cache = getMemoryCache();
-    const cached = cache[`${l}:${trimmed}`];
-    if (cached && isValidScript(cached, l)) {
-      return cached;
+    // Cache check (only after hydration to avoid SSR/client mismatch)
+    if (allowBrowserCache) {
+      const cache = getMemoryCache();
+      const cached = cache[`${l}:${trimmed}`];
+      if (cached && isValidScript(cached, l)) {
+        return cached;
+      }
     }
 
     // Instant offline transliteration for Hindi to English
@@ -609,7 +630,9 @@ export function useDynamicTranslatedText(rawText: string | undefined, targetLang
     return str;
   };
 
-  const [translated, setTranslated] = useState<string>(() => getImmediateValue(text, lang));
+  const [translated, setTranslated] = useState<string>(() =>
+    getImmediateValue(text, lang, isBrowserTranslationCacheReady())
+  );
 
   useEffect(() => {
     if (!text) {
@@ -617,7 +640,7 @@ export function useDynamicTranslatedText(rawText: string | undefined, targetLang
       return;
     }
 
-    const immediate = getImmediateValue(text, lang);
+    const immediate = getImmediateValue(text, lang, true);
     setTranslated(immediate);
 
     const trimmed = text.trim();

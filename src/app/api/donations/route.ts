@@ -1,5 +1,88 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
+import {
+  corsJson,
+  corsOptions,
+  verifyAndInspectRazorpayPayment,
+} from '@/lib/razorpay';
+
+export async function OPTIONS() {
+  return corsOptions();
+}
+
+async function creditCampaignAndCommunityStats(
+  campaignId: string | null | undefined,
+  donorId: string | null | undefined,
+  amountINR: number
+) {
+  if (!campaignId || campaignId === 'general' || !Number.isFinite(amountINR) || amountINR <= 0) {
+    return;
+  }
+
+  try {
+    if (campaignId.startsWith('emergency_')) {
+      const cleanId = campaignId.replace('emergency_', '');
+      const { data: emergencyReq } = await supabaseAdmin
+        .from('emergency_aid_requests')
+        .select('raised_inr')
+        .eq('id', cleanId)
+        .single();
+
+      if (emergencyReq) {
+        await supabaseAdmin
+          .from('emergency_aid_requests')
+          .update({
+            raised_inr: (emergencyReq.raised_inr || 0) + amountINR,
+          })
+          .eq('id', cleanId);
+      }
+      return;
+    }
+
+    const { data: campaign } = await supabaseAdmin
+      .from('campaigns')
+      .select('raised_inr, donors_count, community_id')
+      .eq('id', campaignId)
+      .single();
+
+    if (campaign) {
+      await supabaseAdmin
+        .from('campaigns')
+        .update({
+          raised_inr: (campaign.raised_inr || 0) + amountINR,
+          donors_count: (campaign.donors_count || 0) + 1,
+        })
+        .eq('id', campaignId);
+
+      if (campaign.community_id) {
+        const { data: community } = await supabaseAdmin
+          .from('communities')
+          .select('total_raised_inr, campaign_details')
+          .eq('id', campaign.community_id)
+          .single();
+
+        if (community) {
+          await supabaseAdmin
+            .from('communities')
+            .update({
+              total_raised_inr: (community.total_raised_inr || 0) + amountINR,
+              campaign_details: [
+                ...(community.campaign_details || []),
+                {
+                  campaign_id: campaignId,
+                  donor_id: donorId || null,
+                  campaign_amount: amountINR,
+                },
+              ],
+            })
+            .eq('id', campaign.community_id);
+        }
+      }
+    }
+  } catch (cErr) {
+    console.error('Error updating verified donation campaign stats:', cErr);
+  }
+}
 
 function extractMissingDonationColumn(error: any): string | null {
   if (!error) return null;
@@ -91,26 +174,82 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const donorName = String(body.donorName || body.donor_name || '').trim();
-    const utrNumber = String(body.utrNumber || body.utr_number || '').trim();
+    let utrNumber = String(body.utrNumber || body.utr_number || '').trim();
     const paymentScreenshotUrl = String(
       body.paymentScreenshotUrl || body.payment_screenshot_url || ''
     ).trim();
     const amountINR = Number(body.amountINR ?? body.amount_inr);
 
+    const razorpayOrderId = String(body.razorpayOrderId || body.razorpay_order_id || '').trim();
+    const razorpayPaymentId = String(body.razorpayPaymentId || body.razorpay_payment_id || '').trim();
+    const razorpaySignature = String(body.razorpaySignature || body.razorpay_signature || '').trim();
+    const hasAnyRazorpayField = Boolean(razorpayOrderId || razorpayPaymentId || razorpaySignature);
+
     if (!donorName || !Number.isFinite(amountINR) || amountINR <= 0) {
-      return NextResponse.json(
+      return corsJson(
         { success: false, error: 'A donor name and a valid donation amount are required.' },
         { status: 400 }
       );
     }
-    if (utrNumber && !/^\d{12}$/.test(utrNumber)) {
-      return NextResponse.json(
-        { success: false, error: 'If provided, UTR must be a valid 12-digit number.' },
-        { status: 400 }
-      );
+
+    let isRazorpayVerified = false;
+    let verifiedPaymentMethod = String(body.paymentMethod || body.payment_method || 'UPI');
+    let verifiedTransactionId = String(body.transactionId || body.transaction_id || `TXN${Date.now()}`);
+
+    if (hasAnyRazorpayField) {
+      if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
+        return corsJson(
+          { success: false, error: 'Incomplete Razorpay payment verification details.' },
+          { status: 400 }
+        );
+      }
+      try {
+        const verified = await verifyAndInspectRazorpayPayment({
+          orderId: razorpayOrderId,
+          paymentId: razorpayPaymentId,
+          signature: razorpaySignature,
+          expectedAmountINR: amountINR,
+        });
+        isRazorpayVerified = true;
+        utrNumber = verified.paymentId;
+        verifiedTransactionId = verified.orderId;
+        verifiedPaymentMethod = verified.paymentMethodLabel;
+      } catch (verifyErr: any) {
+        return corsJson(
+          { success: false, error: verifyErr?.message || 'Razorpay payment verification failed.' },
+          { status: 400 }
+        );
+      }
+
+      // Idempotency check: avoid duplicate rows if client retries with the same verified Razorpay payment
+      const { data: existingDonation } = await supabaseAdmin
+        .from('donations')
+        .select('*')
+        .eq('utr_number', utrNumber)
+        .limit(1)
+        .maybeSingle();
+
+      if (existingDonation) {
+        return corsJson({
+          success: true,
+          data: {
+            ...existingDonation,
+            campaignId: existingDonation.campaign_id || body.campaignId || 'general',
+            donorId: existingDonation.donor_id || body.donorId || 'anonymous',
+          },
+        });
+      }
+    } else {
+      if (utrNumber && !/^\d{12}$/.test(utrNumber)) {
+        return corsJson(
+          { success: false, error: 'If provided, UTR must be a valid 12-digit number.' },
+          { status: 400 }
+        );
+      }
     }
+
     if (paymentScreenshotUrl && !/^https?:\/\/\S+$/.test(paymentScreenshotUrl)) {
-      return NextResponse.json(
+      return corsJson(
         { success: false, error: 'If provided, payment screenshot must be a valid URL.' },
         { status: 400 }
       );
@@ -126,6 +265,7 @@ export async function POST(request: Request) {
     // Setting to null satisfies foreign key checks while representing General Fund / unauthenticated donor.
     const campaignId = (!rawCampaignId || rawCampaignId === 'general') ? null : rawCampaignId;
     const donorId = (!rawDonorId || rawDonorId === 'anonymous') ? null : rawDonorId;
+    const initialStatus = isRazorpayVerified ? 'verified' : 'pending_verification';
 
     const rawPaymentType = body.paymentType || body.payment_type || 'donation';
     const rawFemaleMemberId = body.femaleMemberId || body.female_member_id || null;
@@ -135,7 +275,7 @@ export async function POST(request: Request) {
 
     const newDonation: Record<string, any> = {
       id: body.id || `don_${Date.now()}`,
-      transaction_id: body.transactionId || body.transaction_id || `TXN${Date.now()}`,
+      transaction_id: verifiedTransactionId,
       utr_number: utrNumber || null,
       donor_name: donorName,
       donor_id: donorId,
@@ -147,9 +287,9 @@ export async function POST(request: Request) {
       amount_inr: amountINR,
       category: body.category || 'General',
       is_outside_community: body.isOutsideCommunity !== undefined ? Boolean(body.isOutsideCommunity) : false,
-      payment_method: body.paymentMethod || body.payment_method || 'UPI',
+      payment_method: verifiedPaymentMethod,
       payment_screenshot_url: paymentScreenshotUrl || null,
-      status: 'pending_verification',
+      status: initialStatus,
       date: body.date || new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
       created_at: nowIso,
       receipt_number: body.receiptNumber || body.receipt_number || `RCP-${Date.now().toString().slice(-6)}`,
@@ -236,6 +376,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: error.message }, { status: 500 });
     }
 
+    if (isRazorpayVerified) {
+      await creditCampaignAndCommunityStats(rawCampaignId, donorId, amountINR);
+    }
+
     const returnData = {
       ...optionalFieldsToKeep,
       ...(data || newDonation),
@@ -245,10 +389,10 @@ export async function POST(request: Request) {
       donor_id: (data?.donor_id || rawDonorId || 'anonymous'),
     };
 
-    return NextResponse.json({ success: true, data: returnData });
+    return corsJson({ success: true, data: returnData });
   } catch (err: any) {
     console.error('Error in POST /api/donations:', err);
-    return NextResponse.json({ success: false, error: err?.message || 'Failed to process donation' }, { status: 500 });
+    return corsJson({ success: false, error: err?.message || 'Failed to process donation' }, { status: 500 });
   }
 }
 
@@ -354,52 +498,12 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ success: false, error: error.message }, { status: 500 });
     }
 
-    if (newlyVerifiedDonation && newlyVerifiedDonation.campaign_id && newlyVerifiedDonation.amount_inr > 0) {
-      try {
-        const { data: campaign } = await supabaseAdmin
-          .from('campaigns')
-          .select('raised_inr, donors_count, community_id')
-          .eq('id', newlyVerifiedDonation.campaign_id)
-          .single();
-
-        if (campaign) {
-          await supabaseAdmin
-            .from('campaigns')
-            .update({
-              raised_inr: (campaign.raised_inr || 0) + newlyVerifiedDonation.amount_inr,
-              donors_count: (campaign.donors_count || 0) + 1,
-            })
-            .eq('id', newlyVerifiedDonation.campaign_id);
-
-          if (campaign.community_id) {
-            const { data: community } = await supabaseAdmin
-              .from('communities')
-              .select('total_raised_inr, campaign_details')
-              .eq('id', campaign.community_id)
-              .single();
-
-            if (community) {
-              await supabaseAdmin
-                .from('communities')
-                .update({
-                  total_raised_inr:
-                    (community.total_raised_inr || 0) + newlyVerifiedDonation.amount_inr,
-                  campaign_details: [
-                    ...(community.campaign_details || []),
-                    {
-                      campaign_id: newlyVerifiedDonation.campaign_id,
-                      donor_id: newlyVerifiedDonation.donor_id,
-                      campaign_amount: newlyVerifiedDonation.amount_inr,
-                    },
-                  ],
-                })
-                .eq('id', campaign.community_id);
-            }
-          }
-        }
-      } catch (cErr) {
-        console.error('Error updating verified donation campaign stats:', cErr);
-      }
+    if (newlyVerifiedDonation && newlyVerifiedDonation.amount_inr > 0) {
+      await creditCampaignAndCommunityStats(
+        newlyVerifiedDonation.campaign_id,
+        newlyVerifiedDonation.donor_id,
+        newlyVerifiedDonation.amount_inr
+      );
     }
 
     // Sync monthly payment snapshot onto users & member_female_family when verified

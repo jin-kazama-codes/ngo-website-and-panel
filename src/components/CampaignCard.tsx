@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Campaign } from '../types';
-import { ShieldCheck, Sparkles, Clock, Heart, Users, Building2, CheckCircle2 } from 'lucide-react';
+import { ShieldCheck, Sparkles, Clock, Heart, Users, Building2, CheckCircle2, Video } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { useRouter } from 'next/navigation';
 import { translateCampaign, translateCampaignTitle, translateCampaignStory, translateCategory } from '../lib/translateEntity';
@@ -15,7 +15,7 @@ interface CampaignCardProps {
 
 export const CampaignCard: React.FC<CampaignCardProps> = ({ campaign: rawCampaign, onDonate }) => {
   const router = useRouter();
-  const { t, language } = useLanguage();
+  const { t, language, isHydrated } = useLanguage();
   const campaign = translateCampaign(rawCampaign, language);
   const percentRaised = Math.min(100, Math.round((campaign.raisedINR / campaign.goalINR) * 100));
 
@@ -41,7 +41,7 @@ export const CampaignCard: React.FC<CampaignCardProps> = ({ campaign: rawCampaig
     if (tStory === rawCampaign.story && rawCampaign.story) {
       autoTranslateText(rawCampaign.story, language).then(setDisplayStory);
     }
-  }, [rawCampaign.title, rawCampaign.story, language]);
+  }, [rawCampaign.title, rawCampaign.story, language, isHydrated]);
 
   // Build image list: mainImage first, then gallery
   const allImages: string[] = [
@@ -179,11 +179,17 @@ export const CampaignCard: React.FC<CampaignCardProps> = ({ campaign: rawCampaig
         </div>
 
         {/* Community Title Bottom Overlay */}
-        <div className="absolute bottom-3 left-3 right-12 z-20">
-          <p className="text-[11px] font-medium flex items-center gap-1" style={{ color: 'var(--mfct-gold)' }}>
+        <div className="absolute bottom-3 left-3 right-12 z-20 flex items-center gap-2">
+          <p className="text-[11px] font-medium flex items-center gap-1 min-w-0" style={{ color: 'var(--mfct-gold)' }}>
             <Building2 className="w-3 h-3 shrink-0" />
             <span className="truncate">{campaign.communityName} • {campaign.city}</span>
           </p>
+          {campaign.videoUrl && (
+            <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/65 backdrop-blur-md text-white text-[10px] font-bold border border-white/15">
+              <Video className="w-3 h-3 text-amber-400" />
+              <span>{language === 'hi' ? 'वीडियो' : language === 'ur' ? 'ویڈیو' : 'Video'}</span>
+            </span>
+          )}
         </div>
       </div>
 

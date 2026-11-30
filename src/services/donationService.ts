@@ -30,7 +30,7 @@ function parseMonthlyBreakdown(val: unknown): MonthlyPaymentBreakdownItem[] | un
   return arr.length > 0 ? (arr as MonthlyPaymentBreakdownItem[]) : undefined;
 }
 
-function mapRow(row: Record<string, unknown>): Donation {
+export function mapDonationRow(row: Record<string, unknown>): Donation {
   const wakalahArray = parseWakalahInfo(
     row.wakalahInformation ?? row.wakalah_information
   );
@@ -105,7 +105,7 @@ export async function getDonations(donorId?: string, campaignId?: string, limit?
     const res = await fetch(`/api/donations?${params.toString()}`);
     if (!res.ok) throw new Error(`HTTP error ${res.status}`);
     const json = await res.json();
-    return sortDonationsByLatest((json.data || []).map(mapRow));
+    return sortDonationsByLatest((json.data || []).map(mapDonationRow));
   } catch (err) {
     console.warn('getDonations warning:', err);
     return [];
@@ -121,23 +121,29 @@ export async function getRecentDonations(limit = 10): Promise<Donation[]> {
     const res = await fetch(`/api/donations?limit=${limit}`);
     if (!res.ok) throw new Error(`HTTP error ${res.status}`);
     const json = await res.json();
-    return sortDonationsByLatest((json.data || []).map(mapRow));
+    return sortDonationsByLatest((json.data || []).map(mapDonationRow));
   } catch (err) {
     console.warn('getRecentDonations warning:', err);
     return [];
   }
 }
 
-export async function createDonation(donation: Omit<Donation, 'id'>): Promise<Donation> {
+export interface CreateDonationInput extends Omit<Donation, 'id'> {
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
+  razorpaySignature?: string;
+}
+
+export async function createDonation(donation: CreateDonationInput): Promise<Donation> {
   const res = await fetch('/api/donations', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(donation),
   });
-  if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-  const json = await res.json();
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || `HTTP error ${res.status}`);
   if (!json.success && !json.data) throw new Error(json.error || 'Failed to create donation');
-  return mapRow(json.data);
+  return mapDonationRow(json.data);
 }
 
 export async function updateDonationStatus(
@@ -165,5 +171,5 @@ export async function updateDonation(
   if (!res.ok) throw new Error(`HTTP error ${res.status}`);
   const json = await res.json();
   if (!json.success && !json.data) throw new Error(json.error || 'Failed to update donation');
-  return mapRow(json.data);
+  return mapDonationRow(json.data);
 }

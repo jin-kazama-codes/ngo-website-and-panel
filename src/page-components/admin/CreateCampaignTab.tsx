@@ -1,13 +1,15 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { DonationCategory, Campaign, Community } from '../../types';
-import { Plus, Upload, ArrowLeft, Trash2, Image as ImageIcon, Building2, MapPin } from 'lucide-react';
+import { Plus, Upload, ArrowLeft, Trash2, Image as ImageIcon, Building2, MapPin, Video, FileVideo, ExternalLink, RefreshCw } from 'lucide-react';
 import { useAppState } from '../../providers/AppStateProvider';
 import { useLanguage } from '../../context/LanguageContext';
 import { getCommunities } from '../../services/communityService';
 import { createCampaign, updateCampaign, getCategoryFallbackImage, CATEGORY_FALLBACK_IMAGES, extractImages } from '../../services/campaignService';
+import { uploadVideoToCloudinary } from '../../services/videoService';
 import { uploadImage } from '../../lib/storage';
 import { autoTranslateFullCampaign, setMemoryCache } from '../../lib/autoTranslate';
 import { translateCity, translateCommunityName } from '../../lib/translateEntity';
+import { CampaignVideoPlayer } from '../../components/CampaignVideoPlayer';
 
 interface CreateCampaignTabProps {
   onClose: () => void;
@@ -60,6 +62,20 @@ export const CreateCampaignTab: React.FC<CreateCampaignTabProps> = ({ onClose, o
       return [];
     }
   });
+
+  const initialVideoUrl = useMemo(() => {
+    const raw = initialCampaign?.videoUrl || initialCampaign?.video_url || '';
+    if (!raw || typeof raw !== 'string') return '';
+    if (raw.startsWith('file://') || raw.startsWith('content://') || raw.startsWith('ph://')) return '';
+    return raw.trim();
+  }, [initialCampaign]);
+
+  const [videoMode, setVideoMode] = useState<'file' | 'url'>('file');
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [videoPreviewUrl, setVideoPreviewUrl] = useState<string>(initialVideoUrl);
+  const [videoUrlInput, setVideoUrlInput] = useState<string>(initialVideoUrl);
+  const [videoUploadProgress, setVideoUploadProgress] = useState<number>(0);
+  const [uploadingVideo, setUploadingVideo] = useState<boolean>(false);
 
   const [communities, setCommunities] = useState<Community[]>([]);
   const [communitiesLoading, setCommunitiesLoading] = useState<boolean>(true);
@@ -156,6 +172,57 @@ export const CreateCampaignTab: React.FC<CreateCampaignTabProps> = ({ onClose, o
   // Refs for file inputs — avoids label double-trigger issue in some browsers
   const photoInputRef = useRef<HTMLInputElement>(null);
   const docInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (videoPreviewUrl && videoPreviewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(videoPreviewUrl);
+      }
+    };
+  }, [videoPreviewUrl]);
+
+  const formatVideoSize = (bytes: number) => {
+    if (!bytes) return '';
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  };
+
+  const handleVideoSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    try {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (!file.type.startsWith('video/')) {
+        showToast(tr('कृपया एक मान्य वीडियो फ़ाइल चुनें', 'براہ کرم ایک درست ویڈیو فائل منتخب کریں', 'Please select a valid video file'), 'error');
+        return;
+      }
+      if (file.size > 150 * 1024 * 1024) {
+        showToast(tr('वीडियो फ़ाइल 150MB से कम होनी चाहिए', 'ویڈیو فائل 150MB سے کم ہونی چاہیے', 'Video file size must be 150MB or less'), 'error');
+        return;
+      }
+      if (videoPreviewUrl && videoPreviewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(videoPreviewUrl);
+      }
+      setVideoFile(file);
+      setVideoPreviewUrl(URL.createObjectURL(file));
+      setVideoUploadProgress(0);
+    } catch (err) {
+      console.error('Video selection error:', err);
+    } finally {
+      if (videoInputRef.current) videoInputRef.current.value = '';
+    }
+  };
+
+  const handleRemoveVideo = () => {
+    if (videoPreviewUrl && videoPreviewUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(videoPreviewUrl);
+    }
+    setVideoFile(null);
+    setVideoPreviewUrl('');
+    setVideoUrlInput('');
+    setVideoUploadProgress(0);
+    if (videoInputRef.current) videoInputRef.current.value = '';
+  };
 
   // Memory-safe, instant upload handler
   const handlePhotosSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -202,6 +269,13 @@ export const CreateCampaignTab: React.FC<CreateCampaignTabProps> = ({ onClose, o
       showToast(tr('कृपया कम से कम एक दस्तावेज़ या अनुमान संलग्न करें।', 'براہ کرم کم از कम ایک دستاویز منسلک کریں۔', 'Please attach at least one medical estimate or document.'), 'error');
       return;
     }
+    if (videoMode === 'url' && videoUrlInput.trim() && !/^https?:\/\/.+/i.test(videoUrlInput.trim())) {
+      showToast(
+        tr('कृपया मान्य वीडियो URL (https://...) दर्ज करें।', 'براہ کرم درست ویڈیو لنک (https://...) درج کریں۔', 'Please enter a valid video URL starting with http:// or https://'),
+        'error'
+      );
+      return;
+    }
     const resolvedCommunityId = activeCommunity?.id || initialCampaign?.communityId || activeUser?.communityId || '';
     const resolvedCommunityName = activeCommunity?.name || initialCampaign?.communityName || activeUser?.communityName || '';
     if (communitiesLoading && !resolvedCommunityId) {
@@ -226,6 +300,27 @@ export const CreateCampaignTab: React.FC<CreateCampaignTabProps> = ({ onClose, o
 
       const mainImage = uploadedPhotoUrls[0] || defaultImage;
       const galleryImages = uploadedPhotoUrls.slice(1);
+
+      // Upload campaign video to Cloudinary if a file was picked, or keep/use URL
+      let finalVideoUrl = '';
+      if (videoMode === 'url') {
+        finalVideoUrl = videoUrlInput.trim();
+      } else if (videoFile) {
+        setUploadingVideo(true);
+        setVideoUploadProgress(5);
+        try {
+          const videoRes = await uploadVideoToCloudinary(
+            videoFile,
+            (pct) => setVideoUploadProgress(pct),
+            'ngo_campaigns'
+          );
+          finalVideoUrl = videoRes.url;
+        } finally {
+          setUploadingVideo(false);
+        }
+      } else if (videoPreviewUrl && !videoPreviewUrl.startsWith('blob:')) {
+        finalVideoUrl = videoPreviewUrl.trim();
+      }
 
       const uploadedDocs = [];
       for (const file of docFiles) {
@@ -271,6 +366,8 @@ export const CreateCampaignTab: React.FC<CreateCampaignTabProps> = ({ onClose, o
           isUrgent,
           mainImage,
           galleryImages,
+          videoUrl: finalVideoUrl,
+          video_url: finalVideoUrl,
           story,
           daysLeft: daysLeft,
           documents: combinedDocs.length > 0 ? combinedDocs : [{ title: 'Community document', url: '#', verifiedBy: 'Community Leader' }],
@@ -305,6 +402,8 @@ export const CreateCampaignTab: React.FC<CreateCampaignTabProps> = ({ onClose, o
           isUrgent,
           mainImage,
           galleryImages,
+          videoUrl: finalVideoUrl,
+          video_url: finalVideoUrl,
           story,
           documents: combinedDocs.length > 0 ? combinedDocs : [{ title: 'Community document', url: '#', verifiedBy: 'Community Leader' }],
           createdBy,
@@ -320,8 +419,9 @@ export const CreateCampaignTab: React.FC<CreateCampaignTabProps> = ({ onClose, o
       }
     } catch (err: any) {
       console.error(err);
-      showToast(`Campaign save notice: ${err?.message || 'Saved successfully'}`, 'error');
+      showToast(err?.message || tr('अभियान सहेजने में त्रुटि हुई।', 'مہم محفوظ کرنے میں خرابی پیش آئی۔', 'Failed to save campaign.'), 'error');
     } finally {
+      setUploadingVideo(false);
       setSubmitting(false);
     }
   };
@@ -362,7 +462,7 @@ export const CreateCampaignTab: React.FC<CreateCampaignTabProps> = ({ onClose, o
           <input
             type="text"
             required
-            placeholder={tr('उदा. मास्टर अयान के लिए तात्कालिक ओपन हार्ट सर्जरी', 'مثلاً ماسٹر ایان کے دل کے فوری آپریشن کے لیے', 'e.g. Urgent Open Heart Surgery Support for Master Ayaan')}
+            placeholder={tr('उदा. मेरी लड़की की शादी है। ', 'مثلاً میری بیٹی کی شادی ہو رہی ہے', 'e.g. My daughter is getting married.')}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 dark:bg-slate-900 dark:text-white font-medium focus:ring-2 focus:ring-emerald-500 outline-none"
@@ -662,6 +762,140 @@ export const CreateCampaignTab: React.FC<CreateCampaignTabProps> = ({ onClose, o
           )}
         </div>
 
+        {/* Campaign Video Upload (Optional) */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="block font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider text-xs">
+              {tr('अभियान वीडियो (वैकल्पिक)', 'مہم کی ویڈیو (اختیاری)', 'Campaign Video (Optional)')}
+            </label>
+            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setVideoMode('file')}
+                className={`cursor-pointer px-3 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all ${videoMode === 'file'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-700'
+                  }`}
+              >
+                <FileVideo className="w-3.5 h-3.5" />
+                <span>{tr('फ़ाइल अपलोड', 'فائل اپ لوڈ', 'Upload File')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setVideoMode('url')}
+                className={`cursor-pointer px-3 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all ${videoMode === 'url'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-700'
+                  }`}
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>{tr('वीडियो लिंक', 'ویڈیو لنک', 'Video URL')}</span>
+              </button>
+            </div>
+          </div>
+
+          <input
+            ref={videoInputRef}
+            type="file"
+            accept="video/mp4,video/webm,video/ogg,video/quicktime,video/x-matroska,video/*"
+            className="sr-only"
+            onChange={handleVideoSelected}
+          />
+
+          {videoMode === 'file' ? (
+            <div className="space-y-3">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => videoInputRef.current?.click()}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') videoInputRef.current?.click(); }}
+                className={`p-6 rounded-2xl border-2 border-dashed text-center cursor-pointer transition-all flex flex-col items-center justify-center ${videoFile || videoPreviewUrl
+                    ? 'bg-emerald-50/50 dark:bg-emerald-950/30 border-emerald-400 text-emerald-800 dark:text-emerald-300'
+                    : 'bg-slate-50 dark:bg-slate-800/50 border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+              >
+                <Video className="w-6 h-6 mx-auto mb-2 text-emerald-600" />
+                <span className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                  {videoFile
+                    ? `✓ ${videoFile.name} (${formatVideoSize(videoFile.size)})`
+                    : videoPreviewUrl
+                      ? tr('✓ वीडियो जुड़ा हुआ है (बदलने के लिए क्लिक करें)', '✓ ویڈیو منسلک ہے (تبدیل کرنے کے لیے کلک کریں)', '✓ Campaign video attached (Click to replace)')
+                      : tr('अभियान वीडियो अपलोड करने के लिए क्लिक करें', 'مہم کی ویڈیو اپ لوڈ کرنے کے لیے کلک کریں', 'Click to upload campaign video')}
+                </span>
+                <span className="text-xs text-slate-400 mt-1">
+                  {tr('MP4, MOV, WebM (अधिकतम 150MB — Cloudinary पर सुरक्षित)', 'MP4, MOV, WebM (زیادہ سے زیادہ 150MB)', 'MP4, MOV, WebM up to 150MB (Uploaded securely to Cloudinary)')}
+                </span>
+              </div>
+
+              {videoPreviewUrl && (
+                <div className="p-3 bg-slate-50 dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+                      <Video className="w-3.5 h-3.5" />
+                      {videoFile
+                        ? tr('अपलोड के लिए तैयार', 'اپ لوڈ کے لیے تیار', 'Ready to upload on save')
+                        : tr('सहेजा गया अभियान वीडियो', 'محفوظ شدہ مہم ویڈیو', 'Saved campaign video')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleRemoveVideo}
+                      disabled={submitting}
+                      className="cursor-pointer px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-600 dark:text-rose-400 text-xs font-bold flex items-center gap-1 transition-colors disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{tr('हटाएं', 'ہٹائیں', 'Remove')}</span>
+                    </button>
+                  </div>
+                  <CampaignVideoPlayer url={videoPreviewUrl} title={title || 'Campaign Video Preview'} />
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <input
+                  type="url"
+                  value={videoUrlInput}
+                  onChange={(e) => setVideoUrlInput(e.target.value)}
+                  placeholder="https://res.cloudinary.com/.../video/upload/...mp4"
+                  className="flex-1 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 dark:bg-slate-900 dark:text-white text-sm focus:ring-2 focus:ring-emerald-500 outline-none"
+                />
+                {videoUrlInput && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveVideo}
+                    className="cursor-pointer p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 transition-colors"
+                    title={tr('हटाएं', 'ہٹائیں', 'Clear URL')}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+              {/^https?:\/\/.+/i.test(videoUrlInput.trim()) && (
+                <CampaignVideoPlayer url={videoUrlInput.trim()} title={title || 'Campaign Video Preview'} />
+              )}
+            </div>
+          )}
+
+          {uploadingVideo && (
+            <div className="space-y-2 p-4 bg-emerald-50/70 dark:bg-emerald-950/30 rounded-2xl border border-emerald-200 dark:border-emerald-900/50">
+              <div className="flex items-center justify-between text-xs font-bold text-emerald-900 dark:text-emerald-300">
+                <span className="flex items-center gap-2">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  {tr('क्लाउडिनरी पर अभियान वीडियो अपलोड हो रहा है...', 'کلاؤڈینری پر مہم کی ویڈیو اپ لوڈ ہو رہی ہے...', 'Uploading campaign video to Cloudinary...')}
+                </span>
+                <span>{videoUploadProgress}%</span>
+              </div>
+              <div className="w-full h-2 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-emerald-600 transition-all duration-200"
+                  style={{ width: `${videoUploadProgress}%` }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
         <div>
           <label className="block font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider mb-2 text-xs">
             {tr('अस्पताल का बिल / आधार / दस्तावेज़ संलग्न करें *', 'ہسپتال کا بل / آدھار / دستاویزات منسلک کریں *', 'Attach Medical Estimates / Documents *')}
@@ -716,11 +950,13 @@ export const CreateCampaignTab: React.FC<CreateCampaignTabProps> = ({ onClose, o
             disabled={submitting}
             className="px-8 py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-base transition-colors shadow-lg shadow-emerald-600/20 disabled:opacity-50 disabled:cursor-not-allowed flex-1 sm:flex-none cursor-pointer"
           >
-            {submitting
-              ? tr('सुरक्षित किया जा रहा है...', 'محفوظ ہو رہا ہے...', 'Saving Campaign...')
-              : initialCampaign
-                ? tr('अभियान अपडेट करें', 'مہم اپ ڈیٹ کریں', 'Update Campaign')
-                : tr('सत्यापित अभियान प्रकाशित करें', 'تصدیق شدہ مہم شائع کریں', 'Publish Verified Campaign')}
+            {uploadingVideo
+              ? tr(`वीडियो अपलोड हो रहा है (${videoUploadProgress}%)...`, `ویڈیو اپ لوڈ ہو رہی ہے (${videoUploadProgress}%)...`, `Uploading Video (${videoUploadProgress}%)...`)
+              : submitting
+                ? tr('सुरक्षित किया जा रहा है...', 'محفوظ ہو رہا ہے...', 'Saving Campaign...')
+                : initialCampaign
+                  ? tr('अभियान अपडेट करें', 'مہم اپ ڈیٹ کریں', 'Update Campaign')
+                  : tr('सत्यापित अभियान प्रकाशित करें', 'تصدیق شدہ مہم شائع کریں', 'Publish Verified Campaign')}
           </button>
         </div>
       </form>

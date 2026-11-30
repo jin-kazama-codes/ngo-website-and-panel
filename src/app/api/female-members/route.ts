@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
+import { verifyAndInspectRazorpayPayment } from '@/lib/razorpay';
 
 function parseFemaleMemberRow(row: any) {
   let photo_url = row.photo_url || '';
@@ -80,6 +81,9 @@ export async function POST(request: Request) {
       payment_utr,
       payment_screenshot_url,
       status,
+      razorpayOrderId,
+      razorpayPaymentId,
+      razorpaySignature,
     } = body;
 
     if (!user_id || !name || !relation) {
@@ -87,6 +91,54 @@ export async function POST(request: Request) {
         { success: false, error: 'Missing required female member fields (user_id, name, relation)' },
         { status: 400 }
       );
+    }
+
+    const rzpOrderId = String(razorpayOrderId || body.razorpay_order_id || '').trim();
+    const rzpPaymentId = String(razorpayPaymentId || body.razorpay_payment_id || '').trim();
+    const rzpSignature = String(razorpaySignature || body.razorpay_signature || '').trim();
+    const hasAnyRazorpayField = Boolean(rzpOrderId || rzpPaymentId || rzpSignature);
+
+    let finalPaymentMethod = payment_method || 'UPI';
+    let finalPaymentUtr = payment_utr?.trim() || '';
+    const finalFeeAmount = 50;
+
+    if (hasAnyRazorpayField) {
+      if (!rzpOrderId || !rzpPaymentId || !rzpSignature) {
+        return NextResponse.json(
+          { success: false, error: 'Incomplete Razorpay payment verification details.' },
+          { status: 400 }
+        );
+      }
+      try {
+        const verified = await verifyAndInspectRazorpayPayment({
+          orderId: rzpOrderId,
+          paymentId: rzpPaymentId,
+          signature: rzpSignature,
+          expectedAmountINR: finalFeeAmount,
+        });
+        finalPaymentMethod = verified.paymentMethodLabel;
+        finalPaymentUtr = verified.paymentId;
+      } catch (verifyErr: any) {
+        return NextResponse.json(
+          { success: false, error: verifyErr?.message || 'Razorpay payment verification failed.' },
+          { status: 400 }
+        );
+      }
+
+      const { data: existingMember } = await supabaseAdmin
+        .from('member_female_family')
+        .select('*')
+        .eq('user_id', String(user_id))
+        .eq('payment_utr', finalPaymentUtr)
+        .limit(1)
+        .maybeSingle();
+
+      if (existingMember) {
+        return NextResponse.json({
+          success: true,
+          data: parseFemaleMemberRow(existingMember),
+        });
+      }
     }
 
     const trimmedRelation = relation.trim();
@@ -139,9 +191,9 @@ export async function POST(request: Request) {
       photo_url: photoBundle,
       aadhaar_front_url: aadhaar_front_url || '',
       aadhaar_back_url: aadhaar_back_url || '',
-      fee_amount: fee_amount ? Number(fee_amount) : 50,
-      payment_method: payment_method || 'UPI',
-      payment_utr: payment_utr?.trim() || '',
+      fee_amount: hasAnyRazorpayField ? finalFeeAmount : (fee_amount ? Number(fee_amount) : 50),
+      payment_method: finalPaymentMethod,
+      payment_utr: finalPaymentUtr,
       payment_screenshot_url: payment_screenshot_url || '',
       status: status || 'pending',
       monthly_payment: body.monthly_payment === 'yes' || body.monthly_payment === true ? 'yes' : 'no',

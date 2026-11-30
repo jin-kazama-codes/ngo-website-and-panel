@@ -267,7 +267,7 @@ export function downloadDonationPaymentSlip(donation: Donation): void {
 
       <footer>
         Thank You For Your Donation
-        <p class="footer-note">This is a computer-generated payment slip. For support: contact@mfct.org</p>
+        <p class="footer-note">This is a computer-generated payment slip. For support: info@mfcttrust.com</p>
       </footer>
     </div>
   </main>

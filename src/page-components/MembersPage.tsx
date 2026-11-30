@@ -34,6 +34,7 @@ import { ORGANIZATIONAL_HIERARCHY, STANDARD_DISTRICTS } from '../data/districtsD
 import { getUsers } from '../services/userService';
 import { useDynamicTranslatedText } from '../lib/autoTranslate';
 import { translateDistrictRole } from '../lib/translateEntity';
+import type { PublicMemberRecord } from '../lib/serverData';
 
 
 
@@ -134,6 +135,7 @@ const MemberTableRow: React.FC<{
   const joinDate = member.created_at || member.joinDate || member.join_date;
   const formattedDate = joinDate
     ? new Date(joinDate).toLocaleDateString(language === 'hi' ? 'hi-IN' : 'en-IN', {
+      timeZone: 'Asia/Kolkata',
       day: '2-digit',
       month: 'short',
       year: 'numeric'
@@ -221,12 +223,13 @@ const MemberTableRow: React.FC<{
 
 interface MembersPageProps {
   onOpenRegister?: () => void;
+  initialUsers?: PublicMemberRecord[];
 }
 
-export const MembersPage: React.FC<MembersPageProps> = ({ onOpenRegister }) => {
+export const MembersPage: React.FC<MembersPageProps> = ({ onOpenRegister, initialUsers }) => {
   const { language } = useLanguage();
-  const [users, setUsers] = useState<any[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [users, setUsers] = useState<any[]>(initialUsers ?? []);
+  const [loading, setLoading] = useState<boolean>(initialUsers === undefined);
   const [selectedDistrict, setSelectedDistrict] = useState<string>('');
   const [selectedRole, setSelectedRole] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -235,8 +238,9 @@ export const MembersPage: React.FC<MembersPageProps> = ({ onOpenRegister }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showHierarchyModal, setShowHierarchyModal] = useState<boolean>(false);
 
-  // Fetch Users from Database
+  // Fetch Users from Database only when not already hydrated via SSR
   useEffect(() => {
+    if (initialUsers !== undefined) return;
     let isMounted = true;
 
     const fetchMembers = async () => {
@@ -280,7 +284,7 @@ export const MembersPage: React.FC<MembersPageProps> = ({ onOpenRegister }) => {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [initialUsers]);
 
   // Filtered members list with 3-tier sorting:
   // 1. Admin and executive people
@@ -780,8 +784,8 @@ export const MembersPage: React.FC<MembersPageProps> = ({ onOpenRegister }) => {
                         type="button"
                         onClick={() => setCurrentPage(pageNum)}
                         className={`min-w-8 h-8 px-2 flex items-center justify-center rounded-lg font-bold text-xs transition-colors cursor-pointer ${isActive
-                            ? 'bg-[#103825] text-amber-300 shadow-sm border border-[#103825]'
-                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                          ? 'bg-[#103825] text-amber-300 shadow-sm border border-[#103825]'
+                          : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
                           }`}
                       >
                         {pageNum}

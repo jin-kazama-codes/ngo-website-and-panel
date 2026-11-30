@@ -250,7 +250,7 @@ export function downloadRegistrationPaymentSlip(user: User): void {
 
       <footer>
         Thank You For Becoming a Member of MFCT
-        <p class="footer-note">This is a computer-generated payment slip. For support: contact@mfct.org</p>
+        <p class="footer-note">This is a computer-generated payment slip. For support: info@mfcttrust.com</p>
       </footer>
     </div>
   </main>

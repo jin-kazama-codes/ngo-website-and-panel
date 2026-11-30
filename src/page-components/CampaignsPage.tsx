@@ -13,9 +13,10 @@ import { STANDARD_DISTRICTS } from '../data/districtsData';
 
 interface CampaignsPageProps {
   onDonate: (campaign: Campaign) => void;
+  initialCampaigns?: Campaign[];
 }
 
-export const CampaignsPage: React.FC<CampaignsPageProps> = ({ onDonate }) => {
+export const CampaignsPage: React.FC<CampaignsPageProps> = ({ onDonate, initialCampaigns }) => {
   const { t, language } = useLanguage();
   const tr = (hi: string, ur: string, en: string) => {
     if (language === 'hi') return hi;
@@ -27,8 +28,8 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({ onDonate }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [selectedCity, setSelectedCity] = useState<string>('All');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [campaigns, setCampaigns] = useState<Campaign[]>(initialCampaigns ?? []);
+  const [loading, setLoading] = useState(initialCampaigns === undefined);
   const [error, setError] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const ITEMS_PER_PAGE = 6;
@@ -42,18 +43,22 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({ onDonate }) => {
   useEffect(() => {
     async function load() {
       try {
-        setLoading(true);
+        if (initialCampaigns === undefined) {
+          setLoading(true);
+        }
         const cData = await getCampaigns({ status: 'active' });
         setCampaigns(sortCampaignsByLatest(cData));
       } catch (err) {
         console.error(err);
-        setError(t('campaigns.load_error', 'Failed to load campaigns. Please try again.'));
+        if (initialCampaigns === undefined) {
+          setError(t('campaigns.load_error', 'Failed to load campaigns. Please try again.'));
+        }
       } finally {
         setLoading(false);
       }
     }
     load();
-  }, []);
+  }, [initialCampaigns]);
 
   const filtered = campaigns.filter((c) => {
     const matchesSearch =

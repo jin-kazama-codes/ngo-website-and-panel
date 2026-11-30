@@ -215,7 +215,6 @@ export const Footer: React.FC<FooterProps> = ({ onOpenDonate, onOpenRegister, is
                   {language === 'hi' ? 'त्वरित लिंक' : language === 'ur' ? 'فوری لنکس' : 'Quick Navigation'}
                 </h4>
                 <ul className="space-y-2" style={{ color: 'rgba(255,255,255,0.70)' }}>
-                  <li><Link href="/admin" className="font-bold transition-colors hover:opacity-100 block" style={{ color: 'var(--mfct-gold)' }}>{language === 'hi' ? 'व्यवस्थापक पोर्टल (/admin)' : language === 'ur' ? 'ایڈمن پورٹل (/admin)' : 'Admin Portal (/admin)'}</Link></li>
                   <li><Link href="/" className="hover:text-white transition-colors block">{language === 'hi' ? 'मुख्य पृष्ठ' : language === 'ur' ? 'ہوم' : 'Home'}</Link></li>
                   <li><Link href="/campaigns" className="hover:text-white transition-colors block">{language === 'hi' ? 'सभी अभियान' : language === 'ur' ? 'تمام مہمات' : 'Verified Campaigns'}</Link></li>
                   <li><Link href="/communities" className="hover:text-white transition-colors block">{language === 'hi' ? 'समुदाय नेटवर्क' : language === 'ur' ? 'کمیونٹی نیٹ ورک' : 'Local Communities'}</Link></li>

@@ -1,6 +1,6 @@
 import { Community } from '../types';
 
-function mapRow(row: Record<string, unknown>): Community {
+export function mapCommunityRow(row: Record<string, unknown>): Community {
   return {
     id: (row.id as string),
     name: (row.name as string) || '',
@@ -28,7 +28,7 @@ export async function getCommunities(): Promise<Community[]> {
     const res = await fetch('/api/communities');
     if (!res.ok) throw new Error(`HTTP error ${res.status}`);
     const json = await res.json();
-    const mapped = (json.data || []).map(mapRow);
+    const mapped = (json.data || []).map(mapCommunityRow);
     return mapped;
   } catch (err) {
     console.error('getCommunities error:', err);
@@ -88,7 +88,7 @@ export async function createCommunity(community: Omit<Community, 'id'>): Promise
   });
   if (!res.ok) throw new Error('Failed to create community');
   const json = await res.json();
-  return mapRow(json.data);
+  return mapCommunityRow(json.data);
 }
 
 export async function updateCommunity(id: string, updates: Partial<Community>): Promise<Community> {
@@ -100,7 +100,7 @@ export async function updateCommunity(id: string, updates: Partial<Community>): 
   });
   if (!res.ok) throw new Error('Failed to update community');
   const json = await res.json();
-  return mapRow(json.data);
+  return mapCommunityRow(json.data);
 }
 
 export async function deleteCommunity(id: string): Promise<void> {

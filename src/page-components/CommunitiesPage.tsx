@@ -12,6 +12,7 @@ import { useDynamicTranslatedText } from '../lib/autoTranslate';
 
 interface CommunitiesPageProps {
   onOpenRegister?: () => void;
+  initialCommunities?: Community[];
 }
 
 const DynamicCommunityCard: React.FC<{
@@ -52,8 +53,8 @@ const DynamicCommunityCard: React.FC<{
         {/* Top-right: Verified badge */}
         <div className="absolute top-3 right-3">
           <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${rawComm.verifiedStatus === 'Verified' ? 'bg-emerald-600/80 text-white'
-              : rawComm.verifiedStatus === 'Pending' ? 'bg-amber-500/80 text-white'
-                : 'bg-rose-600/80 text-white'
+            : rawComm.verifiedStatus === 'Pending' ? 'bg-amber-500/80 text-white'
+              : 'bg-rose-600/80 text-white'
             }`}>
             {rawComm.verifiedStatus === 'Verified'
               ? (language === 'hi' ? 'सत्यापित' : language === 'ur' ? 'تصدیق شدہ' : '✓ Verified')
@@ -172,19 +173,23 @@ const DynamicCommunityCard: React.FC<{
   );
 };
 
-export const CommunitiesPage: React.FC<CommunitiesPageProps> = ({ onOpenRegister }) => {
+export const CommunitiesPage: React.FC<CommunitiesPageProps> = ({ onOpenRegister, initialCommunities }) => {
   const { t, language } = useLanguage();
-  const [communities, setCommunities] = useState<Community[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [communities, setCommunities] = useState<Community[]>(initialCommunities ?? []);
+  const [loading, setLoading] = useState(initialCommunities === undefined);
   const [currentPage, setCurrentPage] = useState(1);
   const ITEMS_PER_PAGE = 6;
 
   useEffect(() => {
     getCommunities()
-      .then(setCommunities)
+      .then((data) => {
+        if (data.length > 0 || initialCommunities === undefined) {
+          setCommunities(data);
+        }
+      })
       .catch(console.error)
       .finally(() => setLoading(false));
-  }, []);
+  }, [initialCommunities]);
 
   const totalPages = Math.ceil(communities.length / ITEMS_PER_PAGE);
   const paginatedCommunities = communities.slice(0, currentPage * ITEMS_PER_PAGE);
@@ -217,6 +222,19 @@ export const CommunitiesPage: React.FC<CommunitiesPageProps> = ({ onOpenRegister
           {[1, 2, 3, 4, 5, 6].map((i) => (
             <CardSkeleton key={i} />
           ))}
+        </div>
+      ) : paginatedCommunities.length === 0 ? (
+        <div
+          className="text-center py-14 px-6 rounded-3xl"
+          style={{ background: 'var(--mfct-white)', border: '1px solid var(--mfct-border)', color: 'var(--mfct-text-muted)' }}
+        >
+          <p className="font-bold text-sm">
+            {language === 'hi'
+              ? 'स्थानीय समुदाय और शाखा विवरण शीघ्र ही प्रकाशित किए जाएंगे।'
+              : language === 'ur'
+                ? 'مقامی کمیونٹیز اور شاخوں کی تفصیلات جلد شائع کی جائیں گی۔'
+                : 'Verified local community chapters are being onboarded and will appear here shortly.'}
+          </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
