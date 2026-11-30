@@ -6,6 +6,9 @@
  */
 import type { Metadata } from 'next';
 import HomeClient from './HomeClient';
+import { getHomeInitialData } from '../lib/serverData';
+
+export const revalidate = 60;
 
 const BASE_URL = 'https://www.mfcttrust.com';
 
@@ -61,7 +64,9 @@ const breadcrumbSchema = {
   ],
 };
 
-export default function Home() {
+export default async function Home() {
+  const initialData = await getHomeInitialData();
+
   return (
     <>
       {/* Homepage-specific JSON-LD */}
@@ -73,7 +78,7 @@ export default function Home() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbSchema) }}
       />
-      <HomeClient />
+      <HomeClient initialData={initialData} />
     </>
   );
 }

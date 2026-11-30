@@ -119,8 +119,16 @@ export async function getFemaleFamilyMembers(userId?: string): Promise<FemaleFam
   return json.data || [];
 }
 
+export interface SaveFemaleFamilyMemberInput
+  extends Omit<FemaleFamilyMember, 'id' | 'created_at' | 'updated_at'> {
+  id?: string;
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
+  razorpaySignature?: string;
+}
+
 export async function saveFemaleFamilyMember(
-  data: Omit<FemaleFamilyMember, 'id' | 'created_at' | 'updated_at'> & { id?: string }
+  data: SaveFemaleFamilyMemberInput
 ): Promise<FemaleFamilyMember> {
   const res = await fetch('/api/female-members', {
     method: 'POST',

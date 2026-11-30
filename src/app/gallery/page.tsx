@@ -1,6 +1,9 @@
 import type { Metadata } from 'next';
 import { AppStateProvider } from '../../providers/AppStateProvider';
 import { GalleryPage } from '../../page-components/GalleryPage';
+import { getServerGalleryPhotos } from '../../lib/serverData';
+
+export const revalidate = 60;
 
 export const metadata: Metadata = {
   title: 'MFCT फोटो गैलरी — Field Work & Impact Stories',
@@ -17,10 +20,11 @@ export const metadata: Metadata = {
   },
 };
 
-export default function Gallery() {
+export default async function Gallery() {
+  const initialPhotos = await getServerGalleryPhotos();
   return (
     <AppStateProvider isPublicLayout currentPage="gallery">
-      <GalleryPage />
+      <GalleryPage initialPhotos={initialPhotos} />
     </AppStateProvider>
   );
 }

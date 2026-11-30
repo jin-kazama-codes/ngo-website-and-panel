@@ -3,8 +3,9 @@
 import { AppStateProvider, useAppState } from '../providers/AppStateProvider';
 import { HomePage } from '../page-components/HomePage';
 import { useRouter } from 'next/navigation';
+import type { HomeInitialData } from '../lib/serverData';
 
-function HomeContent() {
+function HomeContent({ initialData }: { initialData?: HomeInitialData }) {
   const router = useRouter();
   const {
     handleOpenDonate,
@@ -15,6 +16,7 @@ function HomeContent() {
 
   return (
     <HomePage
+      initialData={initialData}
       onDonate={(c) => handleOpenDonate(c)}
       onOpenRegister={handleOpenRegister}
       showRegistrationCta={!isAuthenticated}
@@ -36,10 +38,10 @@ function HomeContent() {
   );
 }
 
-export default function HomeClient() {
+export default function HomeClient({ initialData }: { initialData?: HomeInitialData }) {
   return (
     <AppStateProvider isPublicLayout currentPage="home">
-      <HomeContent />
+      <HomeContent initialData={initialData} />
     </AppStateProvider>
   );
 }

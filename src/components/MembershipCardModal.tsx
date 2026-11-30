@@ -823,9 +823,9 @@ export const MembershipCardModal: React.FC<MembershipCardModalProps> = ({ user: 
 
                     </p>
 
-                    <p className="text-[11px] font-mono font-bold text-white">+91 98765 43210</p>
+                    <p className="text-[11px] font-mono font-bold text-white">+91 82180 17226</p>
 
-                    <p className="text-[9px] text-slate-300">www.mfct.org</p>
+                    <p className="text-[9px] text-slate-300">www.mfcttrust.com</p>
 
                   </div>
 
@@ -1104,9 +1104,9 @@ export const MembershipCardModal: React.FC<MembershipCardModalProps> = ({ user: 
 
                 <div>• This card is non-transferable property of Mohammad Faeem Charitable Trust.</div>
 
-                <div>• For authentication, scan the QR code or verify on www.mfct.org.</div>
+                <div>• For authentication, scan the QR code or verify on www.mfcttrust.com.</div>
 
-                <div>• In case of emergency or if found, contact: +91 98765 43210.</div>
+                <div>• In case of emergency or if found, contact: +91 82180 17226.</div>
 
               </div>
 

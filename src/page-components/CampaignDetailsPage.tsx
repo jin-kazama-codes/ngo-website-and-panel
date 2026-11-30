@@ -26,8 +26,11 @@ import {
   AlertTriangle,
   HeartHandshake,
   Award,
-  BadgeCheck
+  BadgeCheck,
+  Video,
+  ExternalLink
 } from 'lucide-react';
+import { CampaignVideoPlayer } from '../components/CampaignVideoPlayer';
 import { useAppState } from '../providers/AppStateProvider';
 import { useLanguage } from '../context/LanguageContext';
 import {
@@ -89,7 +92,7 @@ const CampaignDonorCard: React.FC<{
             )}
           </p>
           <div className="flex items-center gap-1.5 text-[11px] text-slate-500 flex-wrap">
-            <span>{d.date ? new Date(d.date).toLocaleDateString(language === 'hi' ? 'hi-IN' : 'en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : tr('हाल ही में', 'حال ہی میں', 'Recent')}</span>
+            <span>{d.date ? new Date(d.date).toLocaleDateString(language === 'hi' ? 'hi-IN' : 'en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' }) : tr('हाल ही में', 'حال ہی میں', 'Recent')}</span>
             {displayCategory && (
               <>
                 <span>•</span>
@@ -112,29 +115,42 @@ const CampaignDonorCard: React.FC<{
   );
 };
 
-export const CampaignDetailsPage: React.FC = () => {
+interface CampaignDetailsPageProps {
+  initialCampaign?: Campaign | null;
+  initialDonations?: Donation[];
+  initialUserAvatars?: Record<string, string>;
+  hasInitialData?: boolean;
+}
+
+export const CampaignDetailsPage: React.FC<CampaignDetailsPageProps> = ({
+  initialCampaign = null,
+  initialDonations = [],
+  initialUserAvatars = {},
+  hasInitialData = false,
+}) => {
   const params = useParams();
   const router = useRouter();
-  const { t, language } = useLanguage();
+  const { t, language, isHydrated } = useLanguage();
   const tr = (hi: string, ur: string, en: string) => {
     if (language === 'hi') return hi;
     if (language === 'ur') return ur;
     return en;
   };
   const { handleOpenDonate } = useAppState();
-  const [rawCampaign, setRawCampaign] = useState<Campaign | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [rawCampaign, setRawCampaign] = useState<Campaign | null>(initialCampaign);
+  const [loading, setLoading] = useState(!hasInitialData);
   const [currentImageIdx, setCurrentImageIdx] = useState(0);
-  const [displayTitle, setDisplayTitle] = useState('');
-  const [displayStory, setDisplayStory] = useState('');
+  const [displayTitle, setDisplayTitle] = useState(initialCampaign?.title || '');
+  const [displayStory, setDisplayStory] = useState(initialCampaign?.story || '');
   const [copied, setCopied] = useState(false);
-  const [donations, setDonations] = useState<Donation[]>([]);
-  const [donationsLoading, setDonationsLoading] = useState(true);
+  const [donations, setDonations] = useState<Donation[]>(initialDonations);
+  const [donationsLoading, setDonationsLoading] = useState(!hasInitialData);
   const [donorTab, setDonorTab] = useState<'recent' | 'top'>('recent');
   const [visibleDonorsCount, setVisibleDonorsCount] = useState(6);
-  const [userAvatars, setUserAvatars] = useState<Record<string, string>>({});
+  const [userAvatars, setUserAvatars] = useState<Record<string, string>>(initialUserAvatars);
 
   useEffect(() => {
+    if (hasInitialData) return;
     getUsers().then((userList) => {
       const map: Record<string, string> = {};
       (userList || []).forEach((u) => {
@@ -143,34 +159,42 @@ export const CampaignDetailsPage: React.FC = () => {
       });
       setUserAvatars(map);
     }).catch(() => { });
-  }, []);
+  }, [hasInitialData]);
 
   useEffect(() => {
     const id = params.id as string;
     if (id) {
       getCampaignById(id)
         .then((data) => {
-          setRawCampaign(data);
           if (data) {
+            setRawCampaign(data);
             setDisplayTitle(data.title);
             setDisplayStory(data.story);
+          } else if (!hasInitialData) {
+            setRawCampaign(null);
           }
         })
         .catch(console.error)
         .finally(() => setLoading(false));
 
-      setDonationsLoading(true);
+      if (!hasInitialData) {
+        setDonationsLoading(true);
+      }
       getCampaignDonations(id)
         .then((data) => {
-          setDonations(data || []);
+          if (data && (data.length > 0 || !hasInitialData)) {
+            setDonations(data);
+          }
         })
         .catch((err) => {
           console.error('Error fetching campaign donations:', err);
-          setDonations([]);
+          if (!hasInitialData) {
+            setDonations([]);
+          }
         })
         .finally(() => setDonationsLoading(false));
     }
-  }, [params.id]);
+  }, [params.id, hasInitialData]);
 
   useEffect(() => {
     if (rawCampaign?.id) {
@@ -204,7 +228,7 @@ export const CampaignDetailsPage: React.FC = () => {
     if (rawCampaign.story) {
       autoTranslateText(rawCampaign.story, language).then(setDisplayStory);
     }
-  }, [rawCampaign, language]);
+  }, [rawCampaign, language, isHydrated]);
 
   if (loading) {
     return (
@@ -406,6 +430,42 @@ export const CampaignDetailsPage: React.FC = () => {
               </>
             )}
           </div>
+
+          {/* Campaign Video Section */}
+          {campaign.videoUrl && (
+            <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-100 shadow-sm space-y-4">
+              <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center font-bold">
+                    <Video className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-bold text-slate-900">
+                      {tr('अभियान वीडियो', 'مہم کی ویڈیو', 'Campaign Video')}
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      {tr('इस अभियान से जुड़ा सत्यापित वीडियो विवरण', 'اس مہم سے متعلق تصدیق شدہ ویڈیو', 'Verified video related to this campaign')}
+                    </p>
+                  </div>
+                </div>
+                <a
+                  href={campaign.videoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200 flex items-center gap-1 shrink-0 transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>{tr('खोलें', 'کھولیں', 'Open')}</span>
+                </a>
+              </div>
+
+              <CampaignVideoPlayer
+                url={campaign.videoUrl}
+                poster={campaign.mainImage}
+                title={displayTitle}
+              />
+            </div>
+          )}
 
           {/* Story & Background Section */}
           <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-100 shadow-sm space-y-6">

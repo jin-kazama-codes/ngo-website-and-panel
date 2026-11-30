@@ -28,7 +28,8 @@ import {
   Mail,
   Copy,
   Check,
-  HeartHandshake
+  HeartHandshake,
+  CreditCard
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { getCommunities } from '../../../services/communityService';
@@ -38,6 +39,11 @@ import { uploadImage } from '../../../lib/storage';
 import { hashPassword } from '../../../lib/auth';
 import { useLanguage } from '../../../context/LanguageContext';
 import Link from 'next/link';
+import {
+  openWebRazorpayCheckout,
+  RazorpayCheckoutError,
+  VerifiedWebRazorpayPayment,
+} from '../../../lib/razorpayClient';
 
 export default function SignUpPage() {
   const router = useRouter();
@@ -79,7 +85,8 @@ export default function SignUpPage() {
   const [aadhaarBackUploaded, setAadhaarBackUploaded] = useState(false);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarUploaded, setAvatarUploaded] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState<'UPI' | 'Bank Transfer'>('UPI');
+  const [paymentMethod, setPaymentMethod] = useState<'Razorpay' | 'UPI' | 'Bank Transfer'>('Razorpay');
+  const [verifiedRazorpay, setVerifiedRazorpay] = useState<VerifiedWebRazorpayPayment | null>(null);
   const [utrNumber, setUtrNumber] = useState('');
   const [screenshotFile, setScreenshotFile] = useState<File | null>(null);
   const [screenshotUploaded, setScreenshotUploaded] = useState(false);
@@ -303,34 +310,36 @@ export default function SignUpPage() {
   const handleFinishRegistration = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeCommunity) return;
-    if (!utrNumber.trim()) {
-      showToast(
-        tr(
-          'कृपया 12 अंकों का UTR नंबर दर्ज करें।',
-          'براہ کرم 12 ہندسوں کا UTR نمبر درج کریں۔',
-          'Please enter 12-digit Bank UTR / Reference number.'
-        ),
-        'error'
-      );
-      return;
-    }
-    if (!screenshotFile) {
-      showToast(
-        tr(
-          'कृपया भुगतान स्क्रीनशॉट अपलोड करें।',
-          'براہ کرم ادائیگی کی رسید اپلوڈ کریں۔',
-          'Please upload payment screenshot.'
-        ),
-        'error'
-      );
-      return;
+    if (paymentMethod !== 'Razorpay') {
+      if (!utrNumber.trim()) {
+        showToast(
+          tr(
+            'कृपया 12 अंकों का UTR नंबर दर्ज करें।',
+            'براہ کرم 12 ہندسوں کا UTR نمبر درج کریں۔',
+            'Please enter 12-digit Bank UTR / Reference number.'
+          ),
+          'error'
+        );
+        return;
+      }
+      if (!screenshotFile) {
+        showToast(
+          tr(
+            'कृपया भुगतान स्क्रीनशॉट अपलोड करें।',
+            'براہ کرم ادائیگی کی رسید اپلوڈ کریں۔',
+            'Please upload payment screenshot.'
+          ),
+          'error'
+        );
+        return;
+      }
     }
     if (!isFeePaid) {
       showToast(
         tr(
           'कृपया भुगतान और दिशानिर्देशों की पुष्टि करें।',
           'براہ کرم ادائیگی کی تصدیق کریں۔',
-          'Please confirm payment and guidelines agreement.'
+          'Please confirm guidelines agreement to proceed.'
         ),
         'error'
       );
@@ -339,11 +348,33 @@ export default function SignUpPage() {
 
     setSubmitting(true);
     try {
+      let paymentProof = verifiedRazorpay;
+      if (paymentMethod === 'Razorpay' && !paymentProof) {
+        paymentProof = await openWebRazorpayCheckout({
+          amountINR: 100,
+          purpose: 'membership',
+          description: 'MFCT Annual Membership Solidarity Fee (₹100)',
+          notes: {
+            memberName: fullName.trim(),
+            phone: phone.trim(),
+            communityId: activeCommunity.id,
+          },
+          prefill: {
+            name: fullName.trim(),
+            email: email.trim().toLowerCase(),
+            contact: phone.trim(),
+          },
+        });
+        setVerifiedRazorpay(paymentProof);
+      }
+
       const [aadhaarFrontUrl, aadhaarBackUrl, uploadedAvatarUrl, screenshotUrl] = await Promise.all([
         aadhaarFrontFile ? uploadImage('users', aadhaarFrontFile) : Promise.resolve(undefined),
         aadhaarBackFile ? uploadImage('users', aadhaarBackFile) : Promise.resolve(undefined),
         avatarFile ? uploadImage('users', avatarFile) : Promise.resolve(''),
-        screenshotFile ? uploadImage('receipts', screenshotFile) : Promise.resolve(undefined),
+        paymentMethod !== 'Razorpay' && screenshotFile
+          ? uploadImage('receipts', screenshotFile)
+          : Promise.resolve(undefined),
       ]);
 
       const avatarUrl =
@@ -395,8 +426,8 @@ export default function SignUpPage() {
         isVerified: false,
         joinDate: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
         passwordHash: hashedPassword,
-        paymentMethod,
-        paymentUtr: utrNumber || undefined,
+        paymentMethod: verifiedRazorpay ? verifiedRazorpay.paymentMethodLabel : paymentMethod,
+        paymentUtr: verifiedRazorpay ? verifiedRazorpay.paymentId : (utrNumber || undefined),
         paymentScreenshotUrl: screenshotUrl,
         aadhaarFrontUrl,
         aadhaarBackUrl,
@@ -471,7 +502,14 @@ export default function SignUpPage() {
       }, 5000);
     } catch (err: any) {
       console.error('Registration error:', err);
-      if (err?.code === '23505' && (err?.message?.includes('users_email_key') || err?.details?.includes('email'))) {
+      if (err instanceof RazorpayCheckoutError && err.code === 'CANCELLED') {
+        showToast(
+          tr('भुगतान रद्द किया गया। आप पुनः प्रयास कर सकते हैं।', 'ادائیگی منسوخ کر دی گئی۔ آپ دوبارہ کوشش کر سکتے ہیں۔', 'Payment cancelled. You can try again.'),
+          'error'
+        );
+      } else if (err instanceof RazorpayCheckoutError) {
+        showToast(err.message, 'error');
+      } else if (err?.code === '23505' && (err?.message?.includes('users_email_key') || err?.details?.includes('email'))) {
         showToast(
           tr('यह ईमेल पता पहले से पंजीकृत है। कृपया दूसरा ईमेल दर्ज करें।', 'یہ ای میل ایڈریس پہلے سے رجسٹرڈ ہے۔ براہ کرم دوسرا ای میل درج کریں۔', 'This email is already registered. Please use another email.'),
           'error'
@@ -1314,24 +1352,59 @@ export default function SignUpPage() {
                 <div className="text-2xl font-black text-[#0f3322]">₹100</div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-slate-200/80 border border-slate-300">
+              <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-slate-200/80 border border-slate-300">
                 {[
-                  { id: 'UPI', hi: 'UPI / QR स्कैन', ur: 'UPI / QR اسکین', en: 'Instant UPI / QR' },
-                  { id: 'Bank Transfer', hi: 'बैंक ट्रांसफर (NEFT)', ur: 'بینک ٹرانسفر (NEFT)', en: 'Bank Transfer (NEFT)' },
+                  { id: 'Razorpay', hi: 'ऑनलाइन (Razorpay)', ur: 'آن لائن (Razorpay)', en: 'Razorpay Online' },
+                  { id: 'UPI', hi: 'UPI / QR स्कैन', ur: 'UPI / QR اسکین', en: 'UPI / QR' },
+                  { id: 'Bank Transfer', hi: 'बैंक (NEFT)', ur: 'بینک (NEFT)', en: 'Bank Transfer' },
                 ].map(({ id, hi, ur, en }) => (
                   <button
                     key={id}
                     type="button"
                     onClick={() => setPaymentMethod(id as any)}
-                    className={`cursor-pointer py-2.5 rounded-xl text-xs font-bold transition-all ${paymentMethod === id ? 'bg-white text-[#0f3322] shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                    className={`cursor-pointer py-2.5 px-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${paymentMethod === id ? 'bg-white text-[#0f3322] shadow-sm' : 'text-slate-600 hover:text-slate-900'
                       }`}
                   >
-                    {tr(hi, ur, en)}
+                    {id === 'Razorpay' && <CreditCard className="w-3.5 h-3.5 shrink-0" />}
+                    <span>{tr(hi, ur, en)}</span>
                   </button>
                 ))}
               </div>
 
-              {accountLoading ? (
+              {paymentMethod === 'Razorpay' ? (
+                <div
+                  className="p-6 rounded-3xl text-center space-y-4 text-white shadow-xl"
+                  style={{ background: 'linear-gradient(135deg, #0f3322 0%, #0d2017 100%)', border: '1px solid rgba(200,168,75,0.35)' }}
+                >
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-bold bg-white/10 border border-amber-300/30 text-amber-200">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>{tr('तुरंत सत्यापित ऑनलाइन भुगतान', 'فوری تصدیق شدہ آن لائن ادائیگی', 'Instant Verified Online Payment')}</span>
+                  </div>
+                  <div>
+                    <p className="text-3xl font-black text-white">₹100</p>
+                    <p className="text-xs text-slate-300 mt-1">
+                      {tr(
+                        'UPI (GPay, PhonePe, Paytm), डेबिट/क्रेडिट कार्ड या नेटबैंकिंग द्वारा भुगतान करें।',
+                        'UPI (GPay, PhonePe, Paytm)، کارڈ یا نیٹ بینکنگ کے ذریعے ادائیگی کریں۔',
+                        'Pay securely via UPI (GPay, PhonePe, Paytm), Debit/Credit Card, or NetBanking.'
+                      )}
+                    </p>
+                  </div>
+                  {verifiedRazorpay ? (
+                    <div className="p-3 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-xs font-bold text-emerald-200">
+                      ✓ {tr('₹100 भुगतान सत्यापित:', '₹100 ادائیگی تصدیق شدہ:', '₹100 Payment Verified:')} {verifiedRazorpay.paymentId}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-emerald-300/90 font-medium">
+                      {tr(
+                        'भुगतान के बाद किसी UTR नंबर या स्क्रीनशॉट की आवश्यकता नहीं है।',
+                        'ادائیگی کے بعد کسی UTR نمبر یا اسکرین شاٹ کی ضرورت نہیں ہے۔',
+                        'No manual UTR or receipt screenshot required after payment.'
+                      )}
+                    </p>
+                  )}
+                </div>
+              ) : accountLoading ? (
                 <div
                   className="p-6 rounded-3xl text-center space-y-4 text-white shadow-xl animate-pulse"
                   style={{ background: 'linear-gradient(135deg, #0f3322 0%, #0d2017 100%)', border: '1px solid rgba(200,168,75,0.3)' }}
@@ -1439,52 +1512,54 @@ export default function SignUpPage() {
                 </div>
               )}
 
-              <div className="space-y-4">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                    {tr('12 अंकों का बैंक UTR / संदर्भ संख्या *', '12 ہندسوں کا UTR / ریفرنس نمبر *', '12-Digit Bank UTR / Transaction Ref No *')}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder={tr('उदा. 420199381029', 'مثال: 420199381029', 'e.g. 420199381029')}
-                    value={utrNumber}
-                    onChange={(e) => setUtrNumber(e.target.value)}
-                    className="w-full p-3 rounded-xl border border-slate-300 bg-white font-mono text-sm font-bold text-slate-900 outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-500/10 transition-all"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                    {tr('भुगतान रसीद / स्क्रीनशॉट *', 'ادائیگی کی رسید / اسکرین شاٹ *', 'Payment Screenshot / Receipt *')}
-                  </label>
-                  <label
-                    className={`p-4 rounded-2xl border-2 border-dashed text-center cursor-pointer transition-all flex flex-col items-center justify-center gap-1.5 ${screenshotUploaded
-                      ? 'bg-amber-50/60 border-amber-400 text-slate-900'
-                      : 'bg-slate-50/70 border-slate-300 hover:bg-slate-100 text-slate-600'
-                      }`}
-                  >
+              {paymentMethod !== 'Razorpay' && (
+                <div className="space-y-4">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                      {tr('12 अंकों का बैंक UTR / संदर्भ संख्या *', '12 ہندسوں کا UTR / ریفرنس نمبر *', '12-Digit Bank UTR / Transaction Ref No *')}
+                    </label>
                     <input
-                      type="file"
-                      accept="image/*"
-                      className="sr-only"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) {
-                          setScreenshotFile(f);
-                          setScreenshotUploaded(true);
-                        }
-                      }}
+                      type="text"
+                      required
+                      placeholder={tr('उदा. 420199381029', 'مثال: 420199381029', 'e.g. 420199381029')}
+                      value={utrNumber}
+                      onChange={(e) => setUtrNumber(e.target.value)}
+                      className="w-full p-3 rounded-xl border border-slate-300 bg-white font-mono text-sm font-bold text-slate-900 outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-500/10 transition-all"
                     />
-                    <Upload className="w-5 h-5 text-amber-600" />
-                    <span className="text-xs font-bold">
-                      {screenshotUploaded
-                        ? `✓ ${screenshotFile?.name || tr('स्क्रीनशॉट संलग्न है', 'رسید منسلک ہے', 'Screenshot Attached')}`
-                        : tr('भुगतान रसीद अपलोड करने के लिए क्लिक करें *', 'ادائیگی کی رسید اپلوڈ کریں *', 'Click to upload payment receipt *')}
-                    </span>
-                  </label>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                      {tr('भुगतान रसीद / स्क्रीनशॉट *', 'ادائیگی کی رسید / اسکرین شاٹ *', 'Payment Screenshot / Receipt *')}
+                    </label>
+                    <label
+                      className={`p-4 rounded-2xl border-2 border-dashed text-center cursor-pointer transition-all flex flex-col items-center justify-center gap-1.5 ${screenshotUploaded
+                        ? 'bg-amber-50/60 border-amber-400 text-slate-900'
+                        : 'bg-slate-50/70 border-slate-300 hover:bg-slate-100 text-slate-600'
+                        }`}
+                    >
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="sr-only"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) {
+                            setScreenshotFile(f);
+                            setScreenshotUploaded(true);
+                          }
+                        }}
+                      />
+                      <Upload className="w-5 h-5 text-amber-600" />
+                      <span className="text-xs font-bold">
+                        {screenshotUploaded
+                          ? `✓ ${screenshotFile?.name || tr('स्क्रीनशॉट संलग्न है', 'رسید منسلک ہے', 'Screenshot Attached')}`
+                          : tr('भुगतान रसीद अपलोड करने के लिए क्लिक करें *', 'ادائیگی کی رسید اپلوڈ کریں *', 'Click to upload payment receipt *')}
+                      </span>
+                    </label>
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200">
                 <input
@@ -1496,11 +1571,17 @@ export default function SignUpPage() {
                   className="w-4 h-4 mt-0.5 rounded cursor-pointer accent-emerald-600"
                 />
                 <label htmlFor="feeCheck" className="text-xs font-medium cursor-pointer text-slate-700 leading-relaxed">
-                  {tr(
-                    'मैंने ₹100 का भुगतान पूरा कर लिया है और MFCT सामुदायिक दिशानिर्देशों से सहमत हूँ।',
-                    'میں نے ₹100 کی ادائیگی مکمل کر لی ہے اور MFCT اصولوں سے متفق ہوں۔',
-                    'I have completed the ₹100 payment and agree to MFCT community guidelines.'
-                  )}
+                  {paymentMethod === 'Razorpay'
+                    ? tr(
+                        'मैं MFCT सामुदायिक दिशानिर्देशों से सहमत हूँ और ₹100 सदस्यता शुल्क का ऑनलाइन भुगतान करने के लिए तैयार हूँ।',
+                        'میں MFCT کمیونٹی اصولوں سے متفق ہوں اور ₹100 ممبرشپ فیس کی آن لائن ادائیگی کے لیے تیار ہوں۔',
+                        'I agree to MFCT community guidelines and authorize the ₹100 membership fee payment.'
+                      )
+                    : tr(
+                        'मैंने ₹100 का भुगतान पूरा कर लिया है और MFCT सामुदायिक दिशानिर्देशों से सहमत हूँ।',
+                        'میں نے ₹100 کی ادائیگی مکمل کر لی ہے اور MFCT اصولوں سے متفق ہوں۔',
+                        'I have completed the ₹100 payment and agree to MFCT community guidelines.'
+                      )}
                 </label>
               </div>
 
@@ -1522,7 +1603,11 @@ export default function SignUpPage() {
                     <div className="w-5 h-5 border-2 border-amber-300/30 border-t-amber-300 rounded-full animate-spin" />
                   ) : (
                     <>
-                      <span>{tr('सदस्यता पंजीकरण पूर्ण करें', 'ممبرشپ رجسٹریشن مکمل کریں', 'Complete Registration')}</span>
+                      <span>
+                        {paymentMethod === 'Razorpay' && !verifiedRazorpay
+                          ? tr('₹100 भुगतान करें और पंजीकरण पूर्ण करें', '₹100 ادا کریں اور رجسٹریشن مکمل کریں', 'Pay ₹100 with Razorpay & Register')
+                          : tr('सदस्यता पंजीकरण पूर्ण करें', 'ممبرشپ رجسٹریشن مکمل کریں', 'Complete Registration')}
+                      </span>
                       <ArrowRight className="w-4 h-4 opacity-90" />
                     </>
                   )}

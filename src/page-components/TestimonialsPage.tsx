@@ -55,19 +55,28 @@ const DynamicTestimonialCard: React.FC<{ rawTestimonial: Testimonial }> = ({ raw
   );
 };
 
-export const TestimonialsPage: React.FC = () => {
-  const { t } = useLanguage();
-  const [testimonials, setTestimonials] = useState<Testimonial[]>([]);
-  const [loading, setLoading] = useState(true);
+interface TestimonialsPageProps {
+  initialTestimonials?: Testimonial[];
+}
+
+export const TestimonialsPage: React.FC<TestimonialsPageProps> = ({ initialTestimonials }) => {
+  const { t, language } = useLanguage();
+  const [testimonials, setTestimonials] = useState<Testimonial[]>(initialTestimonials ?? []);
+  const [loading, setLoading] = useState(initialTestimonials === undefined);
   const [currentPage, setCurrentPage] = useState(1);
   const ITEMS_PER_PAGE = 6;
 
   useEffect(() => {
     getTestimonials()
-      .then((data) => setTestimonials(data.filter((t) => !t.status || t.status === 'approved')))
+      .then((data) => {
+        const approved = data.filter((item) => !item.status || item.status === 'approved');
+        if (approved.length > 0 || initialTestimonials === undefined) {
+          setTestimonials(approved);
+        }
+      })
       .catch(console.error)
       .finally(() => setLoading(false));
-  }, []);
+  }, [initialTestimonials]);
 
   const totalPages = Math.ceil(testimonials.length / ITEMS_PER_PAGE);
   const paginatedTestimonials = testimonials.slice(0, currentPage * ITEMS_PER_PAGE);
@@ -101,6 +110,14 @@ export const TestimonialsPage: React.FC = () => {
           {[1, 2, 3, 4, 5, 6].map((i) => (
             <TestimonialSkeleton key={i} />
           ))}
+        </div>
+      ) : paginatedTestimonials.length === 0 ? (
+        <div className="bg-white rounded-3xl border border-slate-100 shadow-sm text-center py-14 px-6 text-sm text-slate-500 font-semibold">
+          {language === 'hi'
+            ? 'लाभार्थियों और दानदाताओं की वास्तविक कहानियाँ शीघ्र ही यहाँ प्रकाशित की जाएंगी।'
+            : language === 'ur'
+              ? 'مستحقین اور معاونین کی حقیقی کہانیاں جلد یہاں شائع کی جائیں گی۔'
+              : 'Verified impact stories from beneficiaries and supporters will be published here shortly.'}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">

@@ -3,6 +3,9 @@
  */
 import type { Metadata } from 'next';
 import CommunitiesClient from './CommunitiesClient';
+import { getServerCommunities } from '../../lib/serverData';
+
+export const revalidate = 60;
 
 export const metadata: Metadata = {
   title: 'स्थानीय समुदाय एवं शाखाएं — MFCT Community Network',
@@ -18,6 +21,7 @@ export const metadata: Metadata = {
   },
 };
 
-export default function Communities() {
-  return <CommunitiesClient />;
+export default async function Communities() {
+  const initialCommunities = await getServerCommunities();
+  return <CommunitiesClient initialCommunities={initialCommunities} />;
 }

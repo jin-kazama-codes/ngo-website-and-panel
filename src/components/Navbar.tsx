@@ -407,7 +407,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                         {/* Header Info with Role below email & smaller */}
                         <div className="p-3.5" style={{ borderBottom: '1px solid rgba(200,168,75,0.2)', background: 'rgba(0,0,0,0.25)' }}>
                           <p className="text-sm font-bold text-white truncate">{displayName}</p>
-                          <p className="text-xs truncate font-medium mt-0.5" style={{ color: 'var(--mfct-gold)' }}>{currentUser.email || currentUser.phone || 'member@sevasangam.org'}</p>
+                          <p className="text-xs truncate font-medium mt-0.5" style={{ color: 'var(--mfct-gold)' }}>{currentUser.email || currentUser.phone || 'info@mfcttrust.com'}</p>
                           {currentUser.membershipId && (
                             <div className="mt-1 flex items-center justify-between gap-2">
                               <span className="text-[11px] font-mono font-semibold text-emerald-100 truncate">

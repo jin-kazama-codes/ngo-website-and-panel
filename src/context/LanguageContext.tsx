@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect, ReactNode } from
 import hi from '../i18n/locales/hi.json';
 import ur from '../i18n/locales/ur.json';
 import en from '../i18n/locales/en.json';
+import { enableBrowserTranslationCache } from '../lib/autoTranslate';
 
 export type Language = 'hi' | 'ur' | 'en';
 
@@ -15,6 +16,7 @@ interface LanguageContextType {
   isHindi: boolean;
   isUrdu: boolean;
   isEnglish: boolean;
+  isHydrated: boolean;
   formatCurrency: (amount: number) => string;
 }
 
@@ -29,8 +31,10 @@ const LanguageContext = createContext<LanguageContextType | undefined>(undefined
 export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   // Default to 'hi' so server and client initial render match 100% avoiding SSR hydration errors
   const [language, setLanguageState] = useState<Language>('hi');
+  const [isHydrated, setIsHydrated] = useState(false);
 
   useEffect(() => {
+    enableBrowserTranslationCache();
     try {
       const saved = localStorage.getItem('mfct_lang') as Language;
       const initialLang = (saved === 'hi' || saved === 'ur' || saved === 'en') ? saved : 'hi';
@@ -41,6 +45,7 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
         document.documentElement.setAttribute('dir', initialLang === 'ur' ? 'rtl' : 'ltr');
       }
     } catch { }
+    setIsHydrated(true);
   }, []);
 
   const setLanguage = (lang: Language) => {
@@ -82,6 +87,7 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
         isHindi: language === 'hi',
         isUrdu: language === 'ur',
         isEnglish: language === 'en',
+        isHydrated,
         formatCurrency,
       }}
     >

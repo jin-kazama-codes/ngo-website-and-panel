@@ -23,7 +23,7 @@ export const RefundPolicyPage: React.FC = () => {
           {language === 'hi' ? 'रिफंड और ऑडिट नीति' : language === 'ur' ? 'ریفنڈ اور آڈٹ پالیسی' : 'Refund & Audit Policy'}
         </h1>
         <p className="text-sm text-slate-500">
-          {language === 'hi' ? 'अंतिम अपडेट:' : language === 'ur' ? 'آخری اپڈیٹ:' : 'Last Updated:'} {new Date().toLocaleDateString()}
+          {language === 'hi' ? 'अंतिम अपडेट:' : language === 'ur' ? 'آخری اپڈیٹ:' : 'Last Updated:'} 10 Nov 2026
         </p>
       </div>
 
@@ -47,10 +47,10 @@ export const RefundPolicyPage: React.FC = () => {
           </h2>
           <p>
             {language === 'hi'
-              ? 'रिफंड अनुरोध दर्ज करने के लिए कृपया support@mfct.org पर निम्नलिखित विवरणों के साथ ईमेल करें:'
+              ? 'रिफंड अनुरोध दर्ज करने के लिए कृपया info@mfcttrust.com पर निम्नलिखित विवरणों के साथ ईमेल करें:'
               : language === 'ur'
-                ? 'ریفنڈ کے لیے درج ذیل تفصیلات کے ساتھ support@mfct.org پر رابطہ کریں:'
-                : 'To initiate a refund review, please email support@mfct.org with:'}
+                ? 'ریفنڈ کے لیے درج ذیل تفصیلات کے ساتھ info@mfcttrust.com پر رابطہ کریں:'
+                : 'To initiate a refund review, please email info@mfcttrust.com with:'}
           </p>
           <ul className="list-disc pl-5 space-y-1">
             <li>{language === 'hi' ? 'दान की तिथि' : language === 'ur' ? 'عطیہ کی تاریخ' : 'Date of donation'}</li>
