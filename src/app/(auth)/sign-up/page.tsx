@@ -34,13 +34,14 @@ import {
 import confetti from 'canvas-confetti';
 import { getCommunities } from '../../../services/communityService';
 import { getAccountDetails } from '../../../services/adminService';
-import { createUser } from '../../../services/userService';
+import { createUser, updateUser } from '../../../services/userService';
 import { uploadImage } from '../../../lib/storage';
 import { hashPassword } from '../../../lib/auth';
 import { useLanguage } from '../../../context/LanguageContext';
 import Link from 'next/link';
 import {
   openWebRazorpayCheckout,
+  openWebRazorpaySubscriptionCheckout,
   RazorpayCheckoutError,
   VerifiedWebRazorpayPayment,
 } from '../../../lib/razorpayClient';
@@ -443,8 +444,52 @@ export default function SignUpPage() {
       };
 
       const created = await createUser(newMember);
-      const finalUser = created || newMember;
+      let finalUser = created || newMember;
       setRegisteredMembershipId(finalUser.membershipId || '');
+
+      if (monthlyPayment === 'yes' && finalUser.id) {
+        try {
+          const verifiedSub = await openWebRazorpaySubscriptionCheckout({
+            targetType: 'primary',
+            userId: finalUser.id,
+            deferDays: 30,
+            description: 'MFCT Monthly AutoPay Setup (₹100/month starting next month)',
+            notes: {
+              memberName: fullName.trim(),
+              phone: phone.trim(),
+              communityId: activeCommunity.id,
+            },
+            prefill: {
+              name: fullName.trim(),
+              email: email.trim().toLowerCase(),
+              contact: phone.trim(),
+            },
+          });
+          finalUser = {
+            ...finalUser,
+            monthlyPayment: 'yes',
+            monthly_payment: 'yes',
+            razorpaySubscriptionId: verifiedSub.subscriptionId,
+            razorpay_subscription_id: verifiedSub.subscriptionId,
+            autopayStatus: verifiedSub.subscriptionStatus,
+            autopay_status: verifiedSub.subscriptionStatus,
+          };
+        } catch (autoErr: any) {
+          // Registration succeeded; if AutoPay setup was cancelled, turn monthly flag back to 'no'
+          await updateUser(finalUser.id, { monthlyPayment: 'no', monthly_payment: 'no' }).catch(() => {});
+          finalUser = { ...finalUser, monthlyPayment: 'no', monthly_payment: 'no' };
+          showToast(
+            autoErr instanceof RazorpayCheckoutError && autoErr.code === 'CANCELLED'
+              ? tr(
+                  'पंजीकरण पूर्ण हुआ! ऑटो-पे रद्द किया गया—आप डैशबोर्ड से कभी भी चालू कर सकते हैं।',
+                  'رجسٹریشن مکمل! آٹو پے منسوخ—آپ ڈیش بورڈ سے کسی بھی وقت آن کر سکتے ہیں۔',
+                  'Registration complete! AutoPay setup was cancelled—you can enable it anytime from your dashboard.'
+                )
+              : autoErr?.message || 'Registration complete! You can enable AutoPay from your dashboard.',
+            'error'
+          );
+        }
+      }
 
       let emailSent = false;
       if (finalUser.email && finalUser.membershipId) {
@@ -1290,11 +1335,10 @@ export default function SignUpPage() {
                       )}
                     </span>
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                        monthlyPayment === 'yes'
-                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                          : 'bg-slate-200 text-slate-600'
-                      }`}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${monthlyPayment === 'yes'
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                        : 'bg-slate-200 text-slate-600'
+                        }`}
                     >
                       {monthlyPayment === 'yes'
                         ? tr('हाँ (Yes)', 'ہاں (Yes)', 'Yes')
@@ -1315,14 +1359,12 @@ export default function SignUpPage() {
                   role="switch"
                   aria-checked={monthlyPayment === 'yes'}
                   onClick={() => setMonthlyPayment((prev) => (prev === 'yes' ? 'no' : 'yes'))}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
-                    monthlyPayment === 'yes' ? 'bg-emerald-600' : 'bg-slate-300'
-                  }`}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${monthlyPayment === 'yes' ? 'bg-emerald-600' : 'bg-slate-300'
+                    }`}
                 >
                   <span
-                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ${
-                      monthlyPayment === 'yes' ? 'translate-x-5' : 'translate-x-0'
-                    }`}
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ${monthlyPayment === 'yes' ? 'translate-x-5' : 'translate-x-0'
+                      }`}
                   />
                 </button>
               </div>
@@ -1573,15 +1615,15 @@ export default function SignUpPage() {
                 <label htmlFor="feeCheck" className="text-xs font-medium cursor-pointer text-slate-700 leading-relaxed">
                   {paymentMethod === 'Razorpay'
                     ? tr(
-                        'मैं MFCT सामुदायिक दिशानिर्देशों से सहमत हूँ और ₹100 सदस्यता शुल्क का ऑनलाइन भुगतान करने के लिए तैयार हूँ।',
-                        'میں MFCT کمیونٹی اصولوں سے متفق ہوں اور ₹100 ممبرشپ فیس کی آن لائن ادائیگی کے لیے تیار ہوں۔',
-                        'I agree to MFCT community guidelines and authorize the ₹100 membership fee payment.'
-                      )
+                      'मैं MFCT सामुदायिक दिशानिर्देशों से सहमत हूँ और ₹100 सदस्यता शुल्क का ऑनलाइन भुगतान करने के लिए तैयार हूँ।',
+                      'میں MFCT کمیونٹی اصولوں سے متفق ہوں اور ₹100 ممبرشپ فیس کی آن لائن ادائیگی کے لیے تیار ہوں۔',
+                      'I agree to MFCT community guidelines and authorize the ₹100 membership fee payment.'
+                    )
                     : tr(
-                        'मैंने ₹100 का भुगतान पूरा कर लिया है और MFCT सामुदायिक दिशानिर्देशों से सहमत हूँ।',
-                        'میں نے ₹100 کی ادائیگی مکمل کر لی ہے اور MFCT اصولوں سے متفق ہوں۔',
-                        'I have completed the ₹100 payment and agree to MFCT community guidelines.'
-                      )}
+                      'मैंने ₹100 का भुगतान पूरा कर लिया है और MFCT सामुदायिक दिशानिर्देशों से सहमत हूँ।',
+                      'میں نے ₹100 کی ادائیگی مکمل کر لی ہے اور MFCT اصولوں سے متفق ہوں۔',
+                      'I have completed the ₹100 payment and agree to MFCT community guidelines.'
+                    )}
                 </label>
               </div>
 

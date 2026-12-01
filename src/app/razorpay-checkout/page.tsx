@@ -28,6 +28,11 @@ function appendQueryParams(base: string, params: Record<string, string>): string
 function RazorpayBridgeContent() {
   const searchParams = useSearchParams();
   const orderId = (searchParams.get('orderId') || '').trim();
+  const subscriptionId = (searchParams.get('subscriptionId') || '').trim();
+  const targetType = (searchParams.get('targetType') || '').trim();
+  const userId = (searchParams.get('userId') || '').trim();
+  const femaleMemberId = (searchParams.get('femaleMemberId') || '').trim();
+  const isSubscription = Boolean(subscriptionId);
   const amountPaise = Number(searchParams.get('amount') || '0');
   const keyId = (
     searchParams.get('keyId') ||
@@ -62,9 +67,9 @@ function RazorpayBridgeContent() {
   );
 
   const launchRazorpay = useCallback(async () => {
-    if (!orderId || !keyId || !Number.isFinite(amountPaise) || amountPaise <= 0) {
+    if ((!orderId && !subscriptionId) || !keyId || (!isSubscription && (!Number.isFinite(amountPaise) || amountPaise <= 0))) {
       setPhase('error');
-      setErrorMessage('Invalid payment order parameters.');
+      setErrorMessage('Invalid payment parameters.');
       return;
     }
 
@@ -80,14 +85,11 @@ function RazorpayBridgeContent() {
 
     setPhase('ready');
 
-    const rzp = new window.Razorpay({
+    const checkoutOptions: Record<string, any> = {
       key: keyId,
-      amount: amountPaise,
-      currency: 'INR',
       name: 'Mohammad Faeem Charitable Trust',
       description,
       image: `${window.location.origin}/mfct-logo.png`,
-      order_id: orderId,
       prefill: {
         name: prefillName,
         contact: prefillContact,
@@ -97,17 +99,61 @@ function RazorpayBridgeContent() {
         color: '#0f3322',
       },
       handler: async (response: {
-        razorpay_order_id: string;
+        razorpay_order_id?: string;
+        razorpay_subscription_id?: string;
         razorpay_payment_id: string;
         razorpay_signature: string;
       }) => {
         setPhase('verifying');
         try {
+          if (isSubscription) {
+            const subId = response.razorpay_subscription_id || subscriptionId;
+            const verifyRes = await fetch('/api/razorpay/verify-subscription', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                razorpay_subscription_id: subId,
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_signature: response.razorpay_signature,
+                targetType: targetType || undefined,
+                userId: userId || undefined,
+                femaleMemberId: femaleMemberId || undefined,
+              }),
+            });
+            const verifyJson = await verifyRes.json().catch(() => ({}));
+            if (!verifyRes.ok || !verifyJson?.success || !verifyJson?.data?.verified) {
+              const errMsg = verifyJson?.error || 'Subscription verification failed.';
+              setPhase('error');
+              setErrorMessage(errMsg);
+              setCallbackHref(
+                appendQueryParams(safeRedirectUrl, {
+                  status: 'failed',
+                  error: errMsg,
+                })
+              );
+              return;
+            }
+
+            setPhase('success');
+            navigateBack({
+              status: 'success',
+              razorpay_subscription_id: subId,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+              subscriptionStatus: String(verifyJson.data.subscriptionStatus || 'active'),
+              method: String(verifyJson.data.method || 'upi'),
+              paymentMethodLabel: String(verifyJson.data.paymentMethodLabel || 'Razorpay AutoPay'),
+              amountINR: String(verifyJson.data.amountINR ?? amountINR),
+              nextChargeAt: String(verifyJson.data.nextChargeAt || ''),
+            });
+            return;
+          }
+
           const verifyRes = await fetch('/api/razorpay/verify-payment', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              razorpay_order_id: response.razorpay_order_id,
+              razorpay_order_id: response.razorpay_order_id || orderId,
               razorpay_payment_id: response.razorpay_payment_id,
               razorpay_signature: response.razorpay_signature,
               expectedAmountINR: amountINR,
@@ -130,7 +176,7 @@ function RazorpayBridgeContent() {
           setPhase('success');
           navigateBack({
             status: 'success',
-            razorpay_order_id: response.razorpay_order_id,
+            razorpay_order_id: response.razorpay_order_id || orderId,
             razorpay_payment_id: response.razorpay_payment_id,
             razorpay_signature: response.razorpay_signature,
             method: String(verifyJson.data.method || 'online'),
@@ -155,7 +201,17 @@ function RazorpayBridgeContent() {
           navigateBack({ status: 'cancelled' });
         },
       },
-    });
+    };
+
+    if (isSubscription) {
+      checkoutOptions.subscription_id = subscriptionId;
+    } else {
+      checkoutOptions.order_id = orderId;
+      checkoutOptions.amount = amountPaise;
+      checkoutOptions.currency = 'INR';
+    }
+
+    const rzp = new window.Razorpay(checkoutOptions);
 
     rzp.on('payment.failed', (failure: any) => {
       const errMsg =
@@ -175,6 +231,8 @@ function RazorpayBridgeContent() {
     amountINR,
     amountPaise,
     description,
+    femaleMemberId,
+    isSubscription,
     keyId,
     navigateBack,
     orderId,
@@ -182,6 +240,9 @@ function RazorpayBridgeContent() {
     prefillEmail,
     prefillName,
     safeRedirectUrl,
+    subscriptionId,
+    targetType,
+    userId,
   ]);
 
   useEffect(() => {

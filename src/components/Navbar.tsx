@@ -11,8 +11,12 @@ import { LanguageSelector } from './LanguageSelector';
 import { translateDistrictRole } from '../lib/translateEntity';
 import { KycUpdateModal } from './KycUpdateModal';
 import { ChangePasswordModal } from './ChangePasswordModal';
-import { updateUser } from '../services/userService';
 import { isMonthlyOptedIn } from '../lib/monthlyPaymentUtils';
+import {
+  disablePrimaryMonthlyAutopay,
+  enablePrimaryMonthlyAutopay,
+} from '../lib/autopayClient';
+import { isAutopayActiveStatus, RazorpayCheckoutError } from '../lib/razorpayClient';
 
 interface NavbarProps {
   currentPage: string;
@@ -129,24 +133,37 @@ export const Navbar: React.FC<NavbarProps> = ({
   const isUserMonthlyOn = isMonthlyOptedIn(
     currentUser?.monthly_payment ?? currentUser?.monthlyPayment
   );
+  const isUserAutopayActive = isAutopayActiveStatus(
+    currentUser?.autopayStatus ?? currentUser?.autopay_status
+  );
 
   const handleToggleUserMonthly = async () => {
     if (!currentUser?.id || updatingMonthly) return;
-    const nextVal: 'yes' | 'no' = isUserMonthlyOn ? 'no' : 'yes';
     setUpdatingMonthly(true);
     try {
-      await updateUser(currentUser.id, {
-        monthlyPayment: nextVal,
-        monthly_payment: nextVal,
-      });
-      window.dispatchEvent(
-        new CustomEvent('mfct:user-updated', {
-          detail: { id: currentUser.id, monthlyPayment: nextVal, monthly_payment: nextVal },
-        })
-      );
-      window.dispatchEvent(new CustomEvent('mfct:donations-updated'));
-    } catch (err) {
-      console.error('Failed to toggle user monthly payment:', err);
+      if (!isUserMonthlyOn) {
+        await enablePrimaryMonthlyAutopay({ user: currentUser });
+      } else {
+        const subId = (currentUser.razorpaySubscriptionId ?? currentUser.razorpay_subscription_id ?? '').trim();
+        if (isUserAutopayActive || subId) {
+          const confirmed = window.confirm(
+            language === 'hi'
+              ? 'क्या आप ₹100/माह का ऑटो-पे (AutoPay) बंद करना चाहते हैं?'
+              : language === 'ur'
+                ? 'کیا آپ ₹100/ماہ آٹو پے بند کرنا چاہتے ہیں؟'
+                : 'Cancel automatic ₹100/month AutoPay?'
+          );
+          if (!confirmed) {
+            setUpdatingMonthly(false);
+            return;
+          }
+        }
+        await disablePrimaryMonthlyAutopay({ user: currentUser });
+      }
+    } catch (err: any) {
+      if (!(err instanceof RazorpayCheckoutError && err.code === 'CANCELLED')) {
+        window.alert(err?.message || 'Failed to update monthly AutoPay.');
+      }
     } finally {
       setUpdatingMonthly(false);
     }
@@ -499,7 +516,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                                 </div>
                                 <div className="text-[9px] text-white/60">
                                   {isUserMonthlyOn
-                                    ? language === 'hi' ? 'चालू (हाँ)' : language === 'ur' ? 'فعال (ہاں)' : 'Enabled (Yes)'
+                                    ? isUserAutopayActive
+                                      ? language === 'hi' ? 'AutoPay सक्रिय ✓' : language === 'ur' ? 'AutoPay فعال ✓' : 'AutoPay Active ✓'
+                                      : language === 'hi' ? 'चालू (हाँ)' : language === 'ur' ? 'فعال (ہاں)' : 'Enabled (Yes)'
                                     : language === 'hi' ? 'बंद (नहीं)' : language === 'ur' ? 'بند (نہیں)' : 'Disabled (No)'}
                                 </div>
                               </div>
@@ -510,14 +529,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                               aria-checked={isUserMonthlyOn}
                               disabled={updatingMonthly}
                               onClick={handleToggleUserMonthly}
-                              className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors disabled:opacity-50 ${
-                                isUserMonthlyOn ? 'bg-emerald-500' : 'bg-slate-600'
-                              }`}
+                              className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors disabled:opacity-50 ${isUserMonthlyOn ? 'bg-emerald-500' : 'bg-slate-600'
+                                }`}
                             >
                               <span
-                                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                                  isUserMonthlyOn ? 'translate-x-4' : 'translate-x-0'
-                                }`}
+                                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${isUserMonthlyOn ? 'translate-x-4' : 'translate-x-0'
+                                  }`}
                               />
                             </button>
                           </div>

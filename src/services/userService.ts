@@ -142,6 +142,14 @@ function mapRow(row: Record<string, unknown>): User {
     monthly_payment_date: (row.monthly_payment_date ?? row.monthlyPaymentDate) as string | undefined,
     monthlyPaymentAmount: (row.monthly_payment_amount ?? row.monthlyPaymentAmount) as number | undefined,
     monthly_payment_amount: (row.monthly_payment_amount ?? row.monthlyPaymentAmount) as number | undefined,
+    razorpaySubscriptionId: (row.razorpay_subscription_id ?? row.razorpaySubscriptionId) as string | undefined,
+    razorpay_subscription_id: (row.razorpay_subscription_id ?? row.razorpaySubscriptionId) as string | undefined,
+    razorpayPlanId: (row.razorpay_plan_id ?? row.razorpayPlanId) as string | undefined,
+    razorpay_plan_id: (row.razorpay_plan_id ?? row.razorpayPlanId) as string | undefined,
+    autopayStatus: (row.autopay_status ?? row.autopayStatus) as string | undefined,
+    autopay_status: (row.autopay_status ?? row.autopayStatus) as string | undefined,
+    autopayNextChargeAt: (row.autopay_next_charge_at ?? row.autopayNextChargeAt) as string | undefined,
+    autopay_next_charge_at: (row.autopay_next_charge_at ?? row.autopayNextChargeAt) as string | undefined,
   };
 }
 
@@ -412,6 +420,18 @@ export async function updateUser(id: string, patch: Partial<User>): Promise<User
   }
   if (patch.monthlyPaymentAmount !== undefined || patch.monthly_payment_amount !== undefined) {
     update.monthly_payment_amount = patch.monthlyPaymentAmount ?? patch.monthly_payment_amount;
+  }
+  if (patch.razorpaySubscriptionId !== undefined || patch.razorpay_subscription_id !== undefined) {
+    update.razorpay_subscription_id = patch.razorpaySubscriptionId ?? patch.razorpay_subscription_id;
+  }
+  if (patch.razorpayPlanId !== undefined || patch.razorpay_plan_id !== undefined) {
+    update.razorpay_plan_id = patch.razorpayPlanId ?? patch.razorpay_plan_id;
+  }
+  if (patch.autopayStatus !== undefined || patch.autopay_status !== undefined) {
+    update.autopay_status = patch.autopayStatus ?? patch.autopay_status;
+  }
+  if (patch.autopayNextChargeAt !== undefined || patch.autopay_next_charge_at !== undefined) {
+    update.autopay_next_charge_at = patch.autopayNextChargeAt ?? patch.autopay_next_charge_at;
   }
   if (patch.passwordHash !== undefined) {
     update.password = patch.passwordHash;
