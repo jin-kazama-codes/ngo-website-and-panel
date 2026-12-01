@@ -22,10 +22,15 @@ import {
   getFemaleMemberMonthlyStatus,
 } from '../../lib/monthlyPaymentUtils';
 import {
+  isAutopayActiveStatus,
   openWebRazorpayCheckout,
   RazorpayCheckoutError,
   VerifiedWebRazorpayPayment,
 } from '../../lib/razorpayClient';
+import {
+  disableFemaleMonthlyAutopay,
+  enableFemaleMonthlyAutopay,
+} from '../../lib/autopayClient';
 import {
   Heart,
   UserCheck,
@@ -33,6 +38,7 @@ import {
   Phone,
   Calendar,
   Hash,
+  Zap,
   MapPin,
   UploadCloud,
   Edit2,
@@ -447,7 +453,7 @@ export const FemaleMembersTab: React.FC<FemaleMembersTabProps> = ({ activeUser, 
           setVerifiedRazorpay(paymentProof);
         }
 
-        await saveFemaleFamilyMember({
+        const createdMember = await saveFemaleFamilyMember({
           user_id: activeUser.id,
           name: name.trim(),
           relation: relation.trim(),
@@ -467,15 +473,48 @@ export const FemaleMembersTab: React.FC<FemaleMembersTabProps> = ({ activeUser, 
           status: 'pending',
           ...(paymentProof
             ? {
-                razorpayOrderId: paymentProof.orderId,
-                razorpayPaymentId: paymentProof.paymentId,
-                razorpaySignature: paymentProof.signature,
-              }
+              razorpayOrderId: paymentProof.orderId,
+              razorpayPaymentId: paymentProof.paymentId,
+              razorpaySignature: paymentProof.signature,
+            }
             : {}),
         });
-        showToast(
-          tr('महिला सदस्य को ₹50 शुल्क के साथ सफलतापूर्वक पंजीकृत किया गया', 'خاتون رکن کو ₹50 فیس کے ساتھ کامیابی سے رجسٹر کیا گیا', 'Female member added successfully with ₹50 fee receipt')
-        );
+
+        let autopaySetUp = false;
+        if (monthlyPayment === 'yes' && createdMember?.id) {
+          try {
+            await enableFemaleMonthlyAutopay({
+              user: activeUser,
+              member: createdMember,
+              deferDays: 30,
+            });
+            autopaySetUp = true;
+          } catch (autoErr: any) {
+            await updateFemaleFamilyMember(createdMember.id, { monthly_payment: 'no' }).catch(() => {});
+            showToast(
+              autoErr instanceof RazorpayCheckoutError && autoErr.code === 'CANCELLED'
+                ? tr(
+                    'महिला सदस्य पंजीकृत हो गई, परंतु ₹50 ऑटो-पे रद्द किया गया। आप कार्ड से बाद में चालू कर सकते हैं।',
+                    'خاتون رکن رجسٹر ہو گئیں، تاہم ₹50 آٹو پے منسوخ کر دیا گیا۔ آپ بعد میں آن کر سکتے ہیں۔',
+                    'Female member added, but ₹50 AutoPay setup was cancelled. You can enable it later from the card.'
+                  )
+                : autoErr?.message || 'Female member added, but AutoPay setup was skipped.',
+              'error'
+            );
+          }
+        }
+
+        if (monthlyPayment !== 'yes' || autopaySetUp) {
+          showToast(
+            autopaySetUp
+              ? tr(
+                  'महिला सदस्य ₹50 शुल्क और मासिक ऑटो-पे के साथ सफलतापूर्वक पंजीकृत की गई',
+                  'خاتون رکن ₹50 فیس اور ماہانہ آٹو پے کے ساتھ کامیابی سے رجسٹر ہو گئیں',
+                  'Female member added with ₹50 fee and monthly AutoPay active'
+                )
+              : tr('महिला सदस्य को ₹50 शुल्क के साथ सफलतापूर्वक पंजीकृत किया गया', 'خاتون رکن کو ₹50 فیس کے ساتھ کامیابی سے رجسٹر کیا گیا', 'Female member added successfully with ₹50 fee receipt')
+          );
+        }
       }
       setModalOpen(false);
       await loadData();
@@ -512,22 +551,105 @@ export const FemaleMembersTab: React.FC<FemaleMembersTabProps> = ({ activeUser, 
 
   const handleToggleFemaleMonthly = async (member: FemaleFamilyMember) => {
     if (updatingMonthlyId) return;
-    const nextVal: 'yes' | 'no' = member.monthly_payment === 'yes' ? 'no' : 'yes';
+    const isCurrentlyOn = member.monthly_payment === 'yes';
+    const nextVal: 'yes' | 'no' = isCurrentlyOn ? 'no' : 'yes';
+    const isOwner = member.user_id === activeUser?.id;
+
     setUpdatingMonthlyId(member.id);
     try {
-      await updateFemaleFamilyMember(member.id, { monthly_payment: nextVal });
-      setMembers((prev) =>
-        prev.map((m) => (m.id === member.id ? { ...m, monthly_payment: nextVal } : m))
-      );
-      showToast(
-        nextVal === 'yes'
-          ? tr('मासिक शुल्क सक्रिय किया गया', 'ماہانہ فیس فعال ہو گئی', 'Monthly fee enabled for female member')
-          : tr('मासिक शुल्क बंद किया गया', 'ماہانہ فیس بند کر دی گئی', 'Monthly fee disabled for female member')
-      );
-      window.dispatchEvent(new CustomEvent('mfct:female-members-updated'));
+      if (!isCurrentlyOn && isOwner) {
+        const mSt = getFemaleMemberMonthlyStatus(member, donations);
+        const verified = await enableFemaleMonthlyAutopay({
+          user: activeUser,
+          member,
+          deferDays: mSt.status === 'paid' ? 30 : 0,
+        });
+        setMembers((prev) =>
+          prev.map((m) =>
+            m.id === member.id
+              ? {
+                  ...m,
+                  monthly_payment: 'yes',
+                  razorpay_subscription_id: verified.subscriptionId,
+                  razorpay_plan_id: verified.planId,
+                  autopay_status: verified.subscriptionStatus,
+                  autopay_next_charge_at: verified.nextChargeAt || undefined,
+                }
+              : m
+          )
+        );
+        showToast(
+          tr('₹50 मासिक ऑटो-पे सक्रिय हो गया', '₹50 ماہانہ آٹو پے فعال ہو گیا', '₹50/mo AutoPay enabled for female member')
+        );
+        await loadData();
+      } else if (isCurrentlyOn && (isAutopayActiveStatus(member.autopay_status) || member.razorpay_subscription_id)) {
+        const confirmed = window.confirm(
+          tr(
+            `क्या आप ${member.name} का ₹50/माह ऑटो-पे बंद करना चाहते हैं?`,
+            `کیا آپ ${member.name} کا ₹50/ماہ آٹو پے بند کرنا چاہتے ہیں؟`,
+            `Cancel automatic ₹50/month AutoPay for ${member.name}?`
+          )
+        );
+        if (!confirmed) {
+          setUpdatingMonthlyId(null);
+          return;
+        }
+        await disableFemaleMonthlyAutopay({ userId: activeUser.id, member });
+        setMembers((prev) =>
+          prev.map((m) =>
+            m.id === member.id ? { ...m, monthly_payment: 'no', autopay_status: 'cancelled' } : m
+          )
+        );
+        showToast(tr('मासिक ऑटो-पे बंद किया गया', 'ماہانہ آٹو پے بند کر دیا گیا', 'Monthly AutoPay cancelled'));
+      } else {
+        await updateFemaleFamilyMember(member.id, { monthly_payment: nextVal });
+        setMembers((prev) =>
+          prev.map((m) => (m.id === member.id ? { ...m, monthly_payment: nextVal } : m))
+        );
+        showToast(
+          nextVal === 'yes'
+            ? tr('मासिक शुल्क सक्रिय किया गया', 'ماہانہ فیس فعال ہو گئی', 'Monthly fee enabled for female member')
+            : tr('मासिक शुल्क बंद किया गया', 'ماہانہ فیس بند کر دی گئی', 'Monthly fee disabled for female member')
+        );
+        window.dispatchEvent(new CustomEvent('mfct:female-members-updated'));
+      }
     } catch (err: any) {
-      console.error('Toggle female monthly error:', err);
-      showToast(err.message || 'Failed to update monthly fee preference', 'error');
+      if (err instanceof RazorpayCheckoutError && err.code === 'CANCELLED') {
+        showToast(
+          tr('ऑटो-पे सेटअप रद्द किया गया।', 'آٹو پے سیٹ اپ منسوخ کر دیا گیا۔', 'AutoPay setup cancelled.'),
+          'error'
+        );
+      } else {
+        console.error('Toggle female monthly error:', err);
+        showToast(err.message || 'Failed to update monthly fee preference', 'error');
+      }
+    } finally {
+      setUpdatingMonthlyId(null);
+    }
+  };
+
+  const handleEnableFemaleAutopay = async (member: FemaleFamilyMember, isPaidThisMonth: boolean) => {
+    if (updatingMonthlyId || member.user_id !== activeUser?.id) return;
+    setUpdatingMonthlyId(member.id);
+    try {
+      await enableFemaleMonthlyAutopay({
+        user: activeUser,
+        member,
+        deferDays: isPaidThisMonth ? 30 : 0,
+      });
+      showToast(
+        tr('₹50 मासिक ऑटो-पे सक्रिय हो गया', '₹50 ماہانہ آٹو پے فعال ہو گیا', '₹50/mo AutoPay enabled')
+      );
+      await loadData();
+    } catch (err: any) {
+      if (err instanceof RazorpayCheckoutError && err.code === 'CANCELLED') {
+        showToast(
+          tr('ऑटो-पे सेटअप रद्द किया गया।', 'آٹو پے سیٹ اپ منسوخ کر دیا گیا۔', 'AutoPay setup cancelled.'),
+          'error'
+        );
+      } else {
+        showToast(err?.message || 'Failed to enable AutoPay', 'error');
+      }
     } finally {
       setUpdatingMonthlyId(null);
     }
@@ -544,8 +666,8 @@ export const FemaleMembersTab: React.FC<FemaleMembersTabProps> = ({ activeUser, 
         newStatus === 'approved'
           ? tr('महिला सदस्य सफलतापूर्वक सत्यापित हो गई', 'خاتون ممبر کامیابی سے تصدیق ہو گئی', 'Female member verified successfully')
           : newStatus === 'rejected'
-          ? tr('महिला सदस्य अस्वीकृत कर दी गई', 'خاتون ممبر مسترد کر دی گئی', 'Female member marked as rejected')
-          : tr('स्थिति समीक्षाधीन पर सेट की गई', 'حیثیت زیر جائزہ پر سیٹ کی گئی', 'Status set back to pending review')
+            ? tr('महिला सदस्य अस्वीकृत कर दी गई', 'خاتون ممبر مسترد کر دی گئی', 'Female member marked as rejected')
+            : tr('स्थिति समीक्षाधीन पर सेट की गई', 'حیثیت زیر جائزہ پر سیٹ کی گئی', 'Status set back to pending review')
       );
       await loadData();
       window.dispatchEvent(new CustomEvent('mfct:female-members-updated'));
@@ -929,8 +1051,8 @@ export const FemaleMembersTab: React.FC<FemaleMembersTabProps> = ({ activeUser, 
                         className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider flex items-center gap-1 ${isApproved
                           ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700'
                           : isRejected
-                          ? 'bg-rose-100 dark:bg-rose-950 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-700'
-                          : 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700'
+                            ? 'bg-rose-100 dark:bg-rose-950 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-700'
+                            : 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700'
                           }`}
                       >
                         {isApproved ? (
@@ -1026,14 +1148,12 @@ export const FemaleMembersTab: React.FC<FemaleMembersTabProps> = ({ activeUser, 
                                     {isOptedIn ? tr('हाँ', 'ہاں', 'Yes') : tr('नहीं', 'نہیں', 'No')}
                                   </span>
                                   <span
-                                    className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors ${
-                                      isOptedIn ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
-                                    }`}
+                                    className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors ${isOptedIn ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                                      }`}
                                   >
                                     <span
-                                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                                        isOptedIn ? 'translate-x-4' : 'translate-x-0'
-                                      }`}
+                                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${isOptedIn ? 'translate-x-4' : 'translate-x-0'
+                                        }`}
                                     />
                                   </span>
                                 </button>
@@ -1081,6 +1201,25 @@ export const FemaleMembersTab: React.FC<FemaleMembersTabProps> = ({ activeUser, 
                                       {mStatus.latestAmount > 0 ? ` • ₹${mStatus.latestAmount}` : ''}
                                     </span>
                                   </div>
+                                )}
+
+                                {member.user_id === activeUser?.id && (
+                                  isAutopayActiveStatus(member.autopay_status) ? (
+                                    <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                      <Zap className="w-3 h-3" />
+                                      <span>{tr('₹50/माह ऑटो-पे सक्रिय है', '₹50/ماہ آٹو پے فعال ہے', '₹50/mo AutoPay Active')}</span>
+                                    </div>
+                                  ) : member.status === 'approved' ? (
+                                    <button
+                                      type="button"
+                                      disabled={updatingMonthlyId === member.id}
+                                      onClick={() => handleEnableFemaleAutopay(member, mStatus.status === 'paid')}
+                                      className="w-full mt-1 py-1.5 px-3 rounded-lg text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+                                    >
+                                      <Zap className="w-3 h-3" />
+                                      <span>{tr('₹50 ऑटो-पे सक्रिय करें', '₹50 آٹو پے فعال کریں', 'Enable ₹50 AutoPay')}</span>
+                                    </button>
+                                  ) : null
                                 )}
 
                                 {mStatus.status === 'due' && member.user_id === activeUser?.id && onOpenMonthlyPay && (
@@ -1655,11 +1794,10 @@ export const FemaleMembersTab: React.FC<FemaleMembersTabProps> = ({ activeUser, 
                         {tr('महिला सदस्य मासिक शुल्क (₹50/माह)', 'خاتون رکن ماہانہ فیس (₹50/ماہ)', 'Female Monthly Fee (₹50/month)')}
                       </span>
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                          monthlyPayment === 'yes'
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                            : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                        }`}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${monthlyPayment === 'yes'
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                          : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
                       >
                         {monthlyPayment === 'yes'
                           ? tr('हाँ (Yes)', 'ہاں (Yes)', 'Yes')
@@ -1680,14 +1818,12 @@ export const FemaleMembersTab: React.FC<FemaleMembersTabProps> = ({ activeUser, 
                     role="switch"
                     aria-checked={monthlyPayment === 'yes'}
                     onClick={() => setMonthlyPayment((prev) => (prev === 'yes' ? 'no' : 'yes'))}
-                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
-                      monthlyPayment === 'yes' ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
-                    }`}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${monthlyPayment === 'yes' ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                      }`}
                   >
                     <span
-                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ${
-                        monthlyPayment === 'yes' ? 'translate-x-5' : 'translate-x-0'
-                      }`}
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ${monthlyPayment === 'yes' ? 'translate-x-5' : 'translate-x-0'
+                        }`}
                     />
                   </button>
                 </div>
