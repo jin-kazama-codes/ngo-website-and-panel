@@ -4,7 +4,12 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { User, Donation, FemaleFamilyMember } from '../../types';
 import { getDonations } from '../../services/donationService';
 import { getFemaleFamilyMembers } from '../../services/memberService';
-import { updateUser } from '../../services/userService';
+import {
+  disablePrimaryMonthlyAutopay,
+  enableFemaleMonthlyAutopay,
+  enablePrimaryMonthlyAutopay,
+} from '../../lib/autopayClient';
+import { isAutopayActiveStatus, RazorpayCheckoutError } from '../../lib/razorpayClient';
 import {
   ShieldCheck,
   Heart,
@@ -16,6 +21,7 @@ import {
   AlertCircle,
   Users,
   ArrowUpRight,
+  Zap,
 } from 'lucide-react';
 import { downloadRegistrationPaymentSlip } from '../../lib/registrationPaymentSlip';
 import { useLanguage } from '../../context/LanguageContext';
@@ -57,6 +63,8 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
   const [femaleMembers, setFemaleMembers] = useState<FemaleFamilyMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatingMonthly, setUpdatingMonthly] = useState(false);
+  const [updatingFemaleAutopayId, setUpdatingFemaleAutopayId] = useState<string | null>(null);
+  const [autopayError, setAutopayError] = useState<string | null>(null);
 
   const loadMemberData = useCallback(async () => {
     if (!user?.id) {
@@ -106,25 +114,93 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
     [monthlySummary.femaleStatuses]
   );
 
+  const isPrimaryAutopayActive = isAutopayActiveStatus(user?.autopayStatus ?? user?.autopay_status);
+
   const handleTogglePrimaryMonthly = async () => {
     if (!user?.id || updatingMonthly) return;
-    const nextVal: 'yes' | 'no' = monthlySummary.primary.isOptedIn ? 'no' : 'yes';
+    setAutopayError(null);
     setUpdatingMonthly(true);
     try {
-      await updateUser(user.id, {
-        monthlyPayment: nextVal,
-        monthly_payment: nextVal,
-      });
-      window.dispatchEvent(
-        new CustomEvent('mfct:user-updated', {
-          detail: { id: user.id, monthlyPayment: nextVal, monthly_payment: nextVal },
-        })
-      );
-      window.dispatchEvent(new CustomEvent('mfct:donations-updated'));
-    } catch (err) {
-      console.error('Failed to update monthly fee setting:', err);
+      if (!monthlySummary.primary.isOptedIn) {
+        await enablePrimaryMonthlyAutopay({
+          user,
+          deferDays: monthlySummary.primary.status === 'paid' ? 30 : 0,
+        });
+      } else {
+        const subId = (user.razorpaySubscriptionId ?? user.razorpay_subscription_id ?? '').trim();
+        if (isPrimaryAutopayActive || subId) {
+          const confirmed = window.confirm(
+            tr(
+              'क्या आप ₹100/माह का ऑटो-पे (AutoPay) बंद करना चाहते हैं?',
+              'کیا آپ ₹100/ماہ آٹو پے بند کرنا چاہتے ہیں؟',
+              'Cancel automatic ₹100/month AutoPay for Primary Member?'
+            )
+          );
+          if (!confirmed) {
+            setUpdatingMonthly(false);
+            return;
+          }
+        }
+        await disablePrimaryMonthlyAutopay({ user });
+      }
+      await loadMemberData();
+    } catch (err: any) {
+      if (err instanceof RazorpayCheckoutError && err.code === 'CANCELLED') {
+        setAutopayError(
+          tr('ऑटो-पे सेटअप रद्द किया गया।', 'آٹو پے سیٹ اپ منسوخ کر دیا گیا۔', 'AutoPay setup was cancelled.')
+        );
+      } else {
+        setAutopayError(err?.message || 'Failed to update monthly AutoPay.');
+      }
     } finally {
       setUpdatingMonthly(false);
+    }
+  };
+
+  const handleEnablePrimaryAutopay = async () => {
+    if (!user?.id || updatingMonthly) return;
+    setAutopayError(null);
+    setUpdatingMonthly(true);
+    try {
+      await enablePrimaryMonthlyAutopay({
+        user,
+        deferDays: monthlySummary.primary.status === 'paid' ? 30 : 0,
+      });
+      await loadMemberData();
+    } catch (err: any) {
+      if (err instanceof RazorpayCheckoutError && err.code === 'CANCELLED') {
+        setAutopayError(
+          tr('ऑटो-पे सेटअप रद्द किया गया।', 'آٹو پے سیٹ اپ منسوخ کر دیا گیا۔', 'AutoPay setup was cancelled.')
+        );
+      } else {
+        setAutopayError(err?.message || 'Failed to enable AutoPay.');
+      }
+    } finally {
+      setUpdatingMonthly(false);
+    }
+  };
+
+  const handleEnableFemaleAutopay = async (member: FemaleFamilyMember, isPaidThisMonth: boolean) => {
+    if (!user?.id || updatingFemaleAutopayId) return;
+    setAutopayError(null);
+    setUpdatingFemaleAutopayId(member.id);
+    try {
+      await enableFemaleMonthlyAutopay({
+        user,
+        member,
+        deferDays: isPaidThisMonth ? 30 : 0,
+      });
+      await loadMemberData();
+    } catch (err: any) {
+      if (err instanceof RazorpayCheckoutError && err.code === 'CANCELLED') {
+        setAutopayError(
+          tr('ऑटो-पे सेटअप रद्द किया गया।', 'آٹو پے سیٹ اپ منسوخ کر دیا گیا۔', 'AutoPay setup was cancelled.')
+        );
+      } else {
+        setAutopayError(err?.message || 'Failed to enable female AutoPay.');
+      }
+    } finally {
+      setUpdatingFemaleAutopayId(null);
     }
   };
 
@@ -306,15 +382,15 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 {monthlySummary.totalEligibleCount === 0
                   ? tr(
-                      'मासिक शुल्क वर्तमान में बंद (नहीं) है — नीचे टॉगल से चालू करें',
-                      'ماہانہ فیس فی الحال بند (نہیں) ہے — نیچے ٹوگل سے آن کریں',
-                      'Monthly fee is currently disabled (No) — enable via toggle below if desired'
-                    )
+                    'मासिक शुल्क वर्तमान में बंद (नहीं) है — नीचे टॉगल से चालू करें',
+                    'ماہانہ فیس فی الحال بند (نہیں) ہے — نیچے ٹوگل سے آن کریں',
+                    'Monthly fee is currently disabled (No) — enable via toggle below if desired'
+                  )
                   : tr(
-                      `सक्रिय सदस्यता स्थिति: ${monthlySummary.totalPaidCount}/${monthlySummary.totalEligibleCount} पूर्ण`,
-                      `موجودہ حیثیت: ${monthlySummary.totalPaidCount}/${monthlySummary.totalEligibleCount} مکمل`,
-                      `Current month status: ${monthlySummary.totalPaidCount} of ${monthlySummary.totalEligibleCount} active members paid`
-                    )}
+                    `सक्रिय सदस्यता स्थिति: ${monthlySummary.totalPaidCount}/${monthlySummary.totalEligibleCount} पूर्ण`,
+                    `موجودہ حیثیت: ${monthlySummary.totalPaidCount}/${monthlySummary.totalEligibleCount} مکمل`,
+                    `Current month status: ${monthlySummary.totalPaidCount} of ${monthlySummary.totalEligibleCount} active members paid`
+                  )}
               </p>
             </div>
           </div>
@@ -335,6 +411,11 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {autopayError && (
+            <div className="md:col-span-2 lg:col-span-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+              {autopayError}
+            </div>
+          )}
           {/* Primary Member Monthly Card */}
           <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex flex-col justify-between gap-3">
             <div className="space-y-2.5">
@@ -372,14 +453,12 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
                     {monthlySummary.primary.isOptedIn ? tr('हाँ', 'ہاں', 'Yes') : tr('नहीं', 'نہیں', 'No')}
                   </span>
                   <span
-                    className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors ${
-                      monthlySummary.primary.isOptedIn ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
-                    }`}
+                    className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors ${monthlySummary.primary.isOptedIn ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                      }`}
                   >
                     <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                        monthlySummary.primary.isOptedIn ? 'translate-x-4' : 'translate-x-0'
-                      }`}
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${monthlySummary.primary.isOptedIn ? 'translate-x-4' : 'translate-x-0'
+                        }`}
                     />
                   </span>
                 </button>
@@ -428,17 +507,38 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
               )}
             </div>
 
-            {monthlySummary.primary.isOptedIn && monthlySummary.primary.status === 'due' && (
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenMonthlyPay ? onOpenMonthlyPay(['primary']) : onOpenDonate()
-                }
-                className="w-full py-2 px-3 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-              >
-                <Heart className="w-3.5 h-3.5" />
-                <span>{tr(`मासिक शुल्क जमा करें (₹${PRIMARY_MONTHLY_FEE_INR})`, `فیس ادا کریں (₹${PRIMARY_MONTHLY_FEE_INR})`, `Pay ₹${PRIMARY_MONTHLY_FEE_INR} Now`)}</span>
-              </button>
+            {monthlySummary.primary.isOptedIn && (
+              <div className="space-y-2">
+                {isPrimaryAutopayActive ? (
+                  <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                    <Zap className="w-3.5 h-3.5" />
+                    <span>{tr('ऑटो-पे सक्रिय है (स्वचालित मासिक कटौती)', 'آٹو پے فعال ہے', 'AutoPay Active (Auto-debits monthly)')}</span>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={updatingMonthly}
+                    onClick={handleEnablePrimaryAutopay}
+                    className="w-full py-2 px-3 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 transition-colors cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    <span>{tr('ऑटो-पे (AutoPay) सक्रिय करें', 'آٹو پے فعال کریں', 'Enable AutoPay Mandate')}</span>
+                  </button>
+                )}
+
+                {monthlySummary.primary.status === 'due' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenMonthlyPay ? onOpenMonthlyPay(['primary']) : onOpenDonate()
+                    }
+                    className="w-full py-2 px-3 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <Heart className="w-3.5 h-3.5" />
+                    <span>{tr(`मासिक शुल्क जमा करें (₹${PRIMARY_MONTHLY_FEE_INR})`, `فیس ادا کریں (₹${PRIMARY_MONTHLY_FEE_INR})`, `Pay ₹${PRIMARY_MONTHLY_FEE_INR} Now`)}</span>
+                  </button>
+                )}
+              </div>
             )}
           </div>
 
@@ -510,18 +610,37 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
                   </div>
                 </div>
 
-                {status === 'due' && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenMonthlyPay ? onOpenMonthlyPay([member.id]) : onOpenDonate()
-                    }
-                    className="w-full py-2 px-3 rounded-xl text-xs font-bold bg-pink-600 hover:bg-pink-700 text-white transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-                  >
-                    <Heart className="w-3.5 h-3.5" />
-                    <span>{tr(`शुल्क जमा करें (₹${FEMALE_MONTHLY_FEE_INR})`, `فیس ادا کریں (₹${FEMALE_MONTHLY_FEE_INR})`, `Pay ₹${FEMALE_MONTHLY_FEE_INR} Now`)}</span>
-                  </button>
-                )}
+                <div className="space-y-2">
+                  {isAutopayActiveStatus(member.autopay_status) ? (
+                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                      <Zap className="w-3.5 h-3.5" />
+                      <span>{tr('ऑटो-पे सक्रिय है', 'آٹو پے فعال ہے', 'AutoPay Active')}</span>
+                    </div>
+                  ) : member.status === 'approved' ? (
+                    <button
+                      type="button"
+                      disabled={updatingFemaleAutopayId === member.id}
+                      onClick={() => handleEnableFemaleAutopay(member, status === 'paid')}
+                      className="w-full py-2 px-3 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 transition-colors cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    >
+                      <Zap className="w-3.5 h-3.5" />
+                      <span>{tr('₹50 ऑटो-पे सक्रिय करें', '₹50 آٹو پے فعال کریں', 'Enable ₹50 AutoPay')}</span>
+                    </button>
+                  ) : null}
+
+                  {status === 'due' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenMonthlyPay ? onOpenMonthlyPay([member.id]) : onOpenDonate()
+                      }
+                      className="w-full py-2 px-3 rounded-xl text-xs font-bold bg-pink-600 hover:bg-pink-700 text-white transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                    >
+                      <Heart className="w-3.5 h-3.5" />
+                      <span>{tr(`शुल्क जमा करें (₹${FEMALE_MONTHLY_FEE_INR})`, `فیس ادا کریں (₹${FEMALE_MONTHLY_FEE_INR})`, `Pay ₹${FEMALE_MONTHLY_FEE_INR} Now`)}</span>
+                    </button>
+                  )}
+                </div>
               </div>
             ))
           ) : (
@@ -533,15 +652,15 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
                 <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
                   {monthlySummary.femaleTotalCount > 0
                     ? tr(
-                        `${monthlySummary.femaleTotalCount} महिला सदस्य दर्ज हैं, परंतु मासिक शुल्क वर्तमान में बंद (नहीं) है।`,
-                        `${monthlySummary.femaleTotalCount} خواتین اراکین درج ہیں، لیکن ماہانہ فیس بند (نہیں) ہے۔`,
-                        `${monthlySummary.femaleTotalCount} female member(s) registered with Monthly Fee set to No.`
-                      )
+                      `${monthlySummary.femaleTotalCount} महिला सदस्य दर्ज हैं, परंतु मासिक शुल्क वर्तमान में बंद (नहीं) है।`,
+                      `${monthlySummary.femaleTotalCount} خواتین اراکین درج ہیں، لیکن ماہانہ فیس بند (نہیں) ہے۔`,
+                      `${monthlySummary.femaleTotalCount} female member(s) registered with Monthly Fee set to No.`
+                    )
                     : tr(
-                        'अभी तक कोई महिला सदस्य (बेटी/बहन) नहीं जोड़ी गई है।',
-                        'ابھی تک کوئی خاتون رکن شامل نہیں کی گئی۔',
-                        'No female family members (Daughter/Sister) enrolled yet.'
-                      )}
+                      'अभी तक कोई महिला सदस्य (बेटी/बहन) नहीं जोड़ी गई है।',
+                      'ابھی تک کوئی خاتون رکن شامل نہیں کی گئی۔',
+                      'No female family members (Daughter/Sister) enrolled yet.'
+                    )}
                 </p>
               </div>
               {onNavigateTab && (

@@ -173,10 +173,10 @@ export async function POST(request: Request) {
     // If aadhaar documents are provided, bundle into photo_url fallback in case dedicated columns don't exist yet
     const photoBundle = (aadhaar_front_url || aadhaar_back_url)
       ? JSON.stringify({
-          photo_url: photo_url || '',
-          aadhaar_front_url: aadhaar_front_url || '',
-          aadhaar_back_url: aadhaar_back_url || '',
-        })
+        photo_url: photo_url || '',
+        aadhaar_front_url: aadhaar_front_url || '',
+        aadhaar_back_url: aadhaar_back_url || '',
+      })
       : (photo_url || '');
 
     const record: Record<string, any> = {
@@ -281,6 +281,10 @@ export async function PUT(request: Request) {
       'monthly_payment_date',
       'monthly_payment_amount',
       'last_monthly_utr',
+      'razorpay_subscription_id',
+      'razorpay_plan_id',
+      'autopay_status',
+      'autopay_next_charge_at',
     ];
 
     const payload: Record<string, any> = { updated_at: new Date().toISOString() };
@@ -314,11 +318,15 @@ export async function PUT(request: Request) {
     if (updateResult.error && (updateResult.error.message.includes('column') || updateResult.error.code === '42703')) {
       delete payload.aadhaar_front_url;
       delete payload.aadhaar_back_url;
-      if (updateResult.error.message.includes('monthly_payment')) {
+      if (updateResult.error.message.includes('monthly_payment') || updateResult.error.message.includes('autopay') || updateResult.error.message.includes('razorpay_')) {
         delete payload.monthly_payment;
         delete payload.monthly_payment_date;
         delete payload.monthly_payment_amount;
         delete payload.last_monthly_utr;
+        delete payload.razorpay_subscription_id;
+        delete payload.razorpay_plan_id;
+        delete payload.autopay_status;
+        delete payload.autopay_next_charge_at;
       }
       updateResult = await supabaseAdmin
         .from('member_female_family')

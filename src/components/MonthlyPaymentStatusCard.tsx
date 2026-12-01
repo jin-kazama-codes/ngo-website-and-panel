@@ -4,15 +4,20 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { User, Donation, FemaleFamilyMember } from '../types';
 import { getDonations } from '../services/donationService';
 import { getFemaleFamilyMembers } from '../services/memberService';
-import { updateUser } from '../services/userService';
 import { useLanguage } from '../context/LanguageContext';
+import {
+  disablePrimaryMonthlyAutopay,
+  enableFemaleMonthlyAutopay,
+  enablePrimaryMonthlyAutopay,
+} from '../lib/autopayClient';
+import { isAutopayActiveStatus, RazorpayCheckoutError } from '../lib/razorpayClient';
 import {
   formatBillingMonthLabel,
   formatShortDate,
   getMonthlySummary,
   MonthlyEntityStatus,
 } from '../lib/monthlyPaymentUtils';
-import { Calendar, CheckCircle2, Clock, AlertCircle, Loader2, ArrowUpRight } from 'lucide-react';
+import { Calendar, CheckCircle2, Clock, AlertCircle, Loader2, ArrowUpRight, Zap } from 'lucide-react';
 
 interface MonthlyPaymentStatusCardProps {
   user: User;
@@ -37,6 +42,8 @@ export const MonthlyPaymentStatusCard: React.FC<MonthlyPaymentStatusCardProps> =
   const [femaleMembers, setFemaleMembers] = useState<FemaleFamilyMember[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [updatingToggle, setUpdatingToggle] = useState<boolean>(false);
+  const [updatingFemaleAutopayId, setUpdatingFemaleAutopayId] = useState<string | null>(null);
+  const [autopayMessage, setAutopayMessage] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     if (!user?.id) {
@@ -88,26 +95,96 @@ export const MonthlyPaymentStatusCard: React.FC<MonthlyPaymentStatusCardProps> =
 
   const monthLabel = formatBillingMonthLabel(summary.currentMonthKey, language);
 
+  const isPrimaryAutopayActive = isAutopayActiveStatus(user?.autopayStatus ?? user?.autopay_status);
+
   const handleTogglePrimaryMonthly = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!user?.id || updatingToggle) return;
-    const nextVal: 'yes' | 'no' = summary.primary.isOptedIn ? 'no' : 'yes';
+    setAutopayMessage(null);
     setUpdatingToggle(true);
     try {
-      await updateUser(user.id, {
-        monthlyPayment: nextVal,
-        monthly_payment: nextVal,
-      });
-      window.dispatchEvent(
-        new CustomEvent('mfct:user-updated', {
-          detail: { id: user.id, monthlyPayment: nextVal, monthly_payment: nextVal },
-        })
-      );
-      window.dispatchEvent(new CustomEvent('mfct:donations-updated'));
-    } catch (err) {
-      console.warn('Failed to toggle monthly payment:', err);
+      if (!summary.primary.isOptedIn) {
+        await enablePrimaryMonthlyAutopay({
+          user,
+          deferDays: summary.primary.status === 'paid' ? 30 : 0,
+        });
+      } else {
+        const subId = (user.razorpaySubscriptionId ?? user.razorpay_subscription_id ?? '').trim();
+        if (isPrimaryAutopayActive || subId) {
+          const confirmed = window.confirm(
+            tr(
+              'क्या आप ₹100/माह का ऑटो-पे (AutoPay) बंद करना चाहते हैं?',
+              'کیا آپ ₹100/ماہ آٹو پے بند کرنا چاہتے ہیں؟',
+              'Cancel automatic ₹100/month AutoPay for Primary Member?'
+            )
+          );
+          if (!confirmed) {
+            setUpdatingToggle(false);
+            return;
+          }
+        }
+        await disablePrimaryMonthlyAutopay({ user });
+      }
+      await loadData();
+    } catch (err: any) {
+      if (err instanceof RazorpayCheckoutError && err.code === 'CANCELLED') {
+        setAutopayMessage(
+          tr('ऑटो-पे सेटअप रद्द किया गया।', 'آٹو پے سیٹ اپ منسوخ کر دیا گیا۔', 'AutoPay setup cancelled.')
+        );
+      } else {
+        setAutopayMessage(err?.message || 'Failed to update AutoPay.');
+      }
     } finally {
       setUpdatingToggle(false);
+    }
+  };
+
+  const handleSetupPrimaryAutopay = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!user?.id || updatingToggle) return;
+    setAutopayMessage(null);
+    setUpdatingToggle(true);
+    try {
+      await enablePrimaryMonthlyAutopay({
+        user,
+        deferDays: summary.primary.status === 'paid' ? 30 : 0,
+      });
+      await loadData();
+    } catch (err: any) {
+      if (err instanceof RazorpayCheckoutError && err.code === 'CANCELLED') {
+        setAutopayMessage(
+          tr('ऑटो-पे सेटअप रद्द किया गया।', 'آٹو پے سیٹ اپ منسوخ کر دیا گیا۔', 'AutoPay setup cancelled.')
+        );
+      } else {
+        setAutopayMessage(err?.message || 'Failed to enable AutoPay.');
+      }
+    } finally {
+      setUpdatingToggle(false);
+    }
+  };
+
+  const handleSetupFemaleAutopay = async (e: React.MouseEvent, member: FemaleFamilyMember, isPaidThisMonth: boolean) => {
+    e.stopPropagation();
+    if (!user?.id || updatingFemaleAutopayId) return;
+    setAutopayMessage(null);
+    setUpdatingFemaleAutopayId(member.id);
+    try {
+      await enableFemaleMonthlyAutopay({
+        user,
+        member,
+        deferDays: isPaidThisMonth ? 30 : 0,
+      });
+      await loadData();
+    } catch (err: any) {
+      if (err instanceof RazorpayCheckoutError && err.code === 'CANCELLED') {
+        setAutopayMessage(
+          tr('ऑटो-पे सेटअप रद्द किया गया।', 'آٹو پے سیٹ اپ منسوخ کر دیا گیا۔', 'AutoPay setup cancelled.')
+        );
+      } else {
+        setAutopayMessage(err?.message || 'Failed to enable female AutoPay.');
+      }
+    } finally {
+      setUpdatingFemaleAutopayId(null);
     }
   };
 
@@ -300,10 +377,29 @@ export const MonthlyPaymentStatusCard: React.FC<MonthlyPaymentStatusCardProps> =
               </button>
             </div>
             {summary.primary.isOptedIn && (
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[9px] text-white/55">₹100/mo</span>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[9px] text-white/55">₹100/mo</span>
+                  {isPrimaryAutopayActive && (
+                    <span className="px-1.5 py-0.5 rounded-full text-[8px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 inline-flex items-center gap-0.5">
+                      <Zap className="w-2.5 h-2.5" />
+                      <span>AutoPay</span>
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center gap-1.5">
                   {renderStatusPill(summary.primary.status)}
+                  {!isPrimaryAutopayActive && (
+                    <button
+                      type="button"
+                      disabled={updatingToggle}
+                      onClick={handleSetupPrimaryAutopay}
+                      className="px-2 py-0.5 rounded-full text-[9px] font-extrabold cursor-pointer transition-all hover:brightness-110 bg-emerald-500/25 text-emerald-200 border border-emerald-400/40 inline-flex items-center gap-0.5 disabled:opacity-50"
+                    >
+                      <Zap className="w-2.5 h-2.5" />
+                      <span>{tr('ऑटो-पे', 'آٹو پے', 'AutoPay')}</span>
+                    </button>
+                  )}
                   {summary.primary.status === 'due' && onOpenMonthlyPay && (
                     <button
                       type="button"
@@ -324,6 +420,12 @@ export const MonthlyPaymentStatusCard: React.FC<MonthlyPaymentStatusCardProps> =
               </div>
             )}
           </div>
+
+          {autopayMessage && (
+            <div className="px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-400/30 text-[10px] text-amber-200">
+              {autopayMessage}
+            </div>
+          )}
 
           {/* Female Members Compact Rows (ONLY opted-in 'yes' members, separate Pay ₹50 each) */}
           {optedInFemaleStatuses.length > 0 && (
@@ -353,7 +455,24 @@ export const MonthlyPaymentStatusCard: React.FC<MonthlyPaymentStatusCardProps> =
                     )}
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {isAutopayActiveStatus(member.autopay_status) && (
+                      <span className="px-1.5 py-0.5 rounded-full text-[8px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 inline-flex items-center gap-0.5">
+                        <Zap className="w-2.5 h-2.5" />
+                        <span>Auto</span>
+                      </span>
+                    )}
                     {renderStatusPill(status)}
+                    {member.status === 'approved' && !isAutopayActiveStatus(member.autopay_status) && (
+                      <button
+                        type="button"
+                        disabled={updatingFemaleAutopayId === member.id}
+                        onClick={(e) => handleSetupFemaleAutopay(e, member, status === 'paid')}
+                        className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold cursor-pointer transition-all hover:brightness-110 bg-emerald-500/25 text-emerald-200 border border-emerald-400/40 inline-flex items-center gap-0.5 disabled:opacity-50"
+                      >
+                        <Zap className="w-2.5 h-2.5" />
+                        <span>{tr('ऑटो', 'آٹو', 'Auto')}</span>
+                      </button>
+                    )}
                     {status === 'due' && onOpenMonthlyPay && (
                       <button
                         type="button"
