@@ -480,6 +480,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       case 'community_admin':
         roleMenus = [
           { id: 'community_hub', label: t('admin.tabCommunityHub', 'My Community'), icon: Building2 },
+          { id: 'kyc_queue', label: t('admin.tabKycQueue', 'KYC Approvals'), icon: UserCheck },
           { id: 'campaigns', label: t('admin.tabCampaigns', 'Manage Campaigns'), icon: PlusCircle },
           { id: 'community_members', label: t('admin.tabMembers', 'Community Members'), icon: Users },
           { id: 'testimonials_manage', label: t('admin.tabTestimonialsManage', 'Impact Stories'), icon: MessageSquareQuote },
