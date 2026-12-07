@@ -2108,7 +2108,13 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({ activeUs
     rawDistRole === 'district_coordinator' ||
     rawDistRole.includes('coordinator');
 
-  const canPerformKycAction = isSuperOrExecutive || isDistrictCoordinator;
+  const isCommunityAdmin =
+    role === 'community_admin' ||
+    user?.role === 'community_admin' ||
+    rawDistRole === 'community_admin' ||
+    rawDistRole.includes('community_admin');
+
+  const canPerformKycAction = isSuperOrExecutive || isDistrictCoordinator || isCommunityAdmin;
 
   const districtRoleKeys = [
     'district_president',
@@ -2128,7 +2134,7 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({ activeUs
     rawDistRole.includes('secretary') ||
     rawDistRole.includes('finance');
 
-  const isRestrictedToDistrict = !isSuperOrExecutive && isDistrictRole;
+  const isRestrictedToDistrict = !isSuperOrExecutive && (isDistrictRole || isCommunityAdmin);
 
   const districtRoleTitle =
     role === 'district_president' || rawDistRole.includes('president')
@@ -2141,9 +2147,11 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({ activeUs
             ? tr('जिला सचिव दृश्य', 'ضلعی سیکرٹری منظر', 'District Secretary View')
             : role === 'district_finance_coord' || rawDistRole.includes('finance')
               ? tr('जिला वित्त समन्वयक दृश्य', 'ضلعی فنانس کوآرڈینیٹر منظر', 'District Finance Coordinator View')
-              : tr('जिला स्तरीय दृश्य', 'ضلعی سطحی منظر', 'District Level View');
+              : isCommunityAdmin
+                ? tr('सामुदायिक एडमिन दृश्य', 'کمیونٹی ایڈمن منظر', 'Community Admin View')
+                : tr('जिला स्तरीय दृश्य', 'ضلعی سطحی منظر', 'District Level View');
 
-  const userDistrict = (user?.district || '').trim();
+  const userDistrict = (user?.district || user?.city || '').trim();
   const cleanDistrict = userDistrict
     ? userDistrict.replace(/\s+(district|chapter|city|block|zone).*$/i, '').trim() || userDistrict
     : '';
@@ -2429,18 +2437,38 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({ activeUs
     }).length,
   };
 
+  // District-filtered Female Family Members
+  const districtFilteredFemaleMembers = useMemo(() => {
+    if (!isRestrictedToDistrict && !selectedDistrictFilter) return femaleMembers;
+    return femaleMembers.filter((m) => {
+      const pUser = usersMap.get(m.user_id);
+      if (isRestrictedToDistrict && userDistrict) {
+        if (!pUser) return false;
+        const uDist = (pUser.district || pUser.city || '').toLowerCase().trim();
+        const target = (cleanDistrict || userDistrict).toLowerCase().trim();
+        return !!uDist && (uDist === target || uDist.includes(target) || target.includes(uDist));
+      }
+      if (selectedDistrictFilter && pUser) {
+        const uDist = (pUser.district || pUser.city || '').toLowerCase().trim();
+        const target = selectedDistrictFilter.toLowerCase().trim();
+        return !!uDist && (uDist === target || uDist.includes(target) || target.includes(uDist));
+      }
+      return true;
+    });
+  }, [femaleMembers, isRestrictedToDistrict, userDistrict, cleanDistrict, selectedDistrictFilter, usersMap]);
+
   // Female Family Members Counts
   const femaleCounts = useMemo(() => {
-    const pending = femaleMembers.filter((m) => (m.status || 'pending') === 'pending').length;
-    const approved = femaleMembers.filter((m) => m.status === 'approved').length;
-    const rejected = femaleMembers.filter((m) => m.status === 'rejected').length;
+    const pending = districtFilteredFemaleMembers.filter((m) => (m.status || 'pending') === 'pending').length;
+    const approved = districtFilteredFemaleMembers.filter((m) => m.status === 'approved').length;
+    const rejected = districtFilteredFemaleMembers.filter((m) => m.status === 'rejected').length;
     return {
-      all: femaleMembers.length,
+      all: districtFilteredFemaleMembers.length,
       pending,
       approved,
       rejected,
     };
-  }, [femaleMembers]);
+  }, [districtFilteredFemaleMembers]);
 
   // Filtered list with status and search for Primary Users
   const filteredUsers = useMemo(() => {
@@ -2471,7 +2499,7 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({ activeUs
 
   // Filtered list with status, search, and district filter for Female Family Members
   const filteredFemaleMembers = useMemo(() => {
-    return femaleMembers.filter((m) => {
+    return districtFilteredFemaleMembers.filter((m) => {
       const mStatus = m.status || 'pending';
       let matchesFilter = true;
       if (activeFilter === 'pending') matchesFilter = mStatus === 'pending';
@@ -2479,17 +2507,6 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({ activeUs
       else if (activeFilter === 'rejected') matchesFilter = mStatus === 'rejected';
 
       const pUser = usersMap.get(m.user_id);
-
-      // District filter: check primary user's district
-      if (isRestrictedToDistrict && userDistrict && pUser) {
-        const uDist = (pUser.district || '').toLowerCase();
-        const target = (cleanDistrict || userDistrict).toLowerCase();
-        if (!uDist.includes(target) && !target.includes(uDist)) return false;
-      } else if (selectedDistrictFilter && pUser) {
-        const uDist = (pUser.district || '').toLowerCase();
-        const target = selectedDistrictFilter.toLowerCase();
-        if (!uDist.includes(target) && !target.includes(uDist)) return false;
-      }
 
       if (!searchQuery.trim()) return matchesFilter;
 
@@ -2506,7 +2523,7 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({ activeUs
 
       return matchesFilter && matchesSearch;
     });
-  }, [femaleMembers, activeFilter, searchQuery, selectedDistrictFilter, isRestrictedToDistrict, userDistrict, cleanDistrict, usersMap]);
+  }, [districtFilteredFemaleMembers, activeFilter, searchQuery, usersMap]);
 
   // Primary Pagination calculations
   const totalItems = filteredUsers.length;
@@ -2687,9 +2704,9 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({ activeUs
                   {!canPerformKycAction && (
                     <span className="block mt-0.5 font-semibold text-rose-700 dark:text-rose-400">
                       {tr(
-                        '(केवल दृश्य मोड: सत्यापन की कार्रवाई केवल जिला संयोजक या केंद्रीय व्यवस्थापक कर सकते हैं)',
-                        '(صرف دیکھنے کا موڈ: صرف ڈسٹرکٹ کوآرڈینیٹر یا سینٹرل ایڈمن تصدیق کر سکتے ہیں)',
-                        '(View Only: KYC actions can only be performed by District Coordinator or Central Admins)'
+                        '(केवल दृश्य मोड: सत्यापन की कार्रवाई केवल जिला संयोजक, सामुदायिक एडमिन या केंद्रीय व्यवस्थापक कर सकते हैं)',
+                        '(صرف دیکھنے کا موڈ: صرف ڈسٹرکٹ کوآرڈینیٹر، کمیونٹی ایڈمن یا سینٹرل ایڈمن تصدیق کر سکتے ہیں)',
+                        '(View Only: KYC actions can only be performed by District Coordinator, Community Admin, or Central Admins)'
                       )}
                     </span>
                   )}
