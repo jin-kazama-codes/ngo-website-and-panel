@@ -54,7 +54,12 @@ import {
 
 import { KycUpdateModal } from '../../components/KycUpdateModal';
 import { ChangePasswordModal } from '../../components/ChangePasswordModal';
-import { MonthlyPaymentStatusCard } from '../../components/MonthlyPaymentStatusCard';
+import { isMonthlyOptedIn } from '../../lib/monthlyPaymentUtils';
+import {
+  disablePrimaryMonthlyAutopay,
+  enablePrimaryMonthlyAutopay,
+} from '../../lib/autopayClient';
+import { isAutopayActiveStatus, RazorpayCheckoutError } from '../../lib/razorpayClient';
 import type { DonateModalOptions } from '../../providers/AppStateProvider';
 
 import { MemberDashboard } from '../dashboards/MemberDashboard';
@@ -142,6 +147,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [profileMenuOpen, setProfileMenuOpen] = useState<boolean>(false);
   const [kycUpdateOpen, setKycUpdateOpen] = useState<boolean>(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState<boolean>(false);
+  const [updatingMonthly, setUpdatingMonthly] = useState<boolean>(false);
   const [membershipIdCopyStatus, setMembershipIdCopyStatus] = useState<'copied' | 'error' | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     if (typeof window !== 'undefined') {
@@ -234,6 +240,45 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const showDropdown = searchFocused && q.length >= 2;
 
   const { t, isHindi, language } = useLanguage();
+
+  const isUserMonthlyOn = isMonthlyOptedIn(
+    activeUser?.monthly_payment ?? activeUser?.monthlyPayment
+  );
+  const isUserAutopayActive = isAutopayActiveStatus(
+    activeUser?.autopayStatus ?? activeUser?.autopay_status
+  );
+
+  const handleToggleUserMonthly = async () => {
+    if (!activeUser?.id || updatingMonthly) return;
+    setUpdatingMonthly(true);
+    try {
+      if (!isUserMonthlyOn) {
+        await enablePrimaryMonthlyAutopay({ user: activeUser });
+      } else {
+        const subId = (activeUser.razorpaySubscriptionId ?? activeUser.razorpay_subscription_id ?? '').trim();
+        if (isUserAutopayActive || subId) {
+          const confirmed = window.confirm(
+            language === 'hi'
+              ? 'क्या आप ₹100/माह का ऑटो-पे (AutoPay) बंद करना चाहते हैं?'
+              : language === 'ur'
+                ? 'کیا آپ ₹100/ماہ آٹو پے بند کرنا چاہتے ہیں؟'
+                : 'Cancel automatic ₹100/month AutoPay?'
+          );
+          if (!confirmed) {
+            setUpdatingMonthly(false);
+            return;
+          }
+        }
+        await disablePrimaryMonthlyAutopay({ user: activeUser });
+      }
+    } catch (err: any) {
+      if (!(err instanceof RazorpayCheckoutError && err.code === 'CANCELLED')) {
+        window.alert(err?.message || 'Failed to update monthly AutoPay.');
+      }
+    } finally {
+      setUpdatingMonthly(false);
+    }
+  };
 
   const displayName = (activeUser.name || 'User').replace(/\s*\([^)]*\)/g, '').trim() || 'User';
   const userStatus = activeUser.status || (activeUser.isVerified ? 'approved' : 'pending');
@@ -696,36 +741,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     </React.Fragment>
                   );
                 })}
-
-                {/* Monthly Fee Summary in Portal Sidebar (Primary + Female Family Members) */}
-                {desktopSidebarExpanded ? (
-                  <div className="pt-2 px-1">
-                    <MonthlyPaymentStatusCard
-                      user={activeUser}
-                      onOpenMonthlyPay={(preselectedTargetIds) => {
-                        onOpenDonate(undefined, undefined, undefined, {
-                          mode: 'monthly_fee',
-                          preselectedTargetIds,
-                        });
-                        setMobileNavOpen(false);
-                      }}
-                      onViewDetails={() => {
-                        selectTab(isSuperOrExecGroup ? 'female_family_members' : 'overview');
-                      }}
-                    />
-                  </div>
-                ) : (
-                  <div className="flex justify-center pt-2" title={t('admin.monthlyPayment', 'Monthly Payment')}>
-                    <button
-                      type="button"
-                      onClick={() => setDesktopSidebarExpanded(true)}
-                      className="w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer transition-colors"
-                      style={{ background: 'rgba(200,168,75,0.1)', border: '1px solid rgba(200,168,75,0.2)' }}
-                    >
-                      <Calendar className="w-4 h-4" style={{ color: 'var(--mfct-gold)' }} />
-                    </button>
-                  </div>
-                )}
               </div>
             </div>
 
@@ -946,6 +961,50 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
             {/* Topbar Right Actions */}
             <div className="flex items-center gap-2.5 sm:gap-3">
+
+              {/* Monthly ₹100 AutoPay Toggle Pill (next to Theme Switcher) */}
+              <div
+                className="flex items-center gap-2 px-2.5 py-1 rounded-full transition-colors"
+                style={{
+                  background: isUserMonthlyOn ? 'rgba(16,185,129,0.18)' : 'rgba(200,168,75,0.15)',
+                  border: isUserMonthlyOn ? '1px solid rgba(16,185,129,0.45)' : '1px solid rgba(200,168,75,0.25)',
+                }}
+                title={
+                  language === 'hi'
+                    ? 'मासिक शुल्क (₹100/माह) AutoPay चालू/बंद करें'
+                    : language === 'ur'
+                      ? 'ماہانہ فیس (₹100/ماہ) AutoPay آن/آف کریں'
+                      : 'Toggle Monthly Fee (₹100/mo) AutoPay'
+                }
+              >
+                <Calendar
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: isUserMonthlyOn ? '#6ee7b7' : 'var(--mfct-gold)' }}
+                />
+                <span className="text-[11px] font-bold text-white whitespace-nowrap hidden sm:inline">
+                  {language === 'hi' ? 'मासिक ₹100' : language === 'ur' ? 'ماہانہ ₹100' : 'Monthly ₹100'}
+                </span>
+                <span className="text-[11px] font-bold text-white whitespace-nowrap sm:hidden">
+                  ₹100
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isUserMonthlyOn}
+                  aria-label={language === 'hi' ? 'मासिक शुल्क टॉगल' : 'Toggle monthly fee'}
+                  disabled={updatingMonthly}
+                  onClick={handleToggleUserMonthly}
+                  className={`relative inline-flex h-4 w-7 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors disabled:opacity-50 ${
+                    isUserMonthlyOn ? 'bg-emerald-500' : 'bg-white/25'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition ${
+                      isUserMonthlyOn ? 'translate-x-3' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
 
               {/* Theme Switcher */}
               <button
