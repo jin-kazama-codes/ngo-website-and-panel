@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Community, User, UserRole, DistrictRoleKey } from '../../types';
 import { getCommunities, createCommunity, updateCommunity, deleteCommunity } from '../../services/communityService';
 import { getUsers, updateUser } from '../../services/userService';
-import { PlusCircle, Edit2, Trash2, X, Building2, CheckCircle2, Camera, Upload, ImageIcon, Award, Search, Filter, MapPin, ShieldCheck, ShieldAlert } from 'lucide-react';
+import { PlusCircle, Edit2, Trash2, X, Building2, CheckCircle2, Camera, Upload, ImageIcon, Award, Search, Filter, MapPin, ShieldCheck, ShieldAlert, ChevronDown, Check } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { useDynamicTranslatedText, autoTranslateCommunityData } from '../../lib/autoTranslate';
 import { uploadImage } from '../../lib/storage';
@@ -235,6 +235,10 @@ export const Communities: React.FC<CommunitiesProps> = ({ activeUser: propActive
   const [toastMessage, setToastMessage] = useState<{ message: string; type: 'error' | 'success' } | null>(null);
   const [selectedDistrictFilter, setSelectedDistrictFilter] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [districtSearch, setDistrictSearch] = useState<string>('');
+  const [isDistrictDropdownOpen, setIsDistrictDropdownOpen] = useState<boolean>(false);
+  const [adminSearch, setAdminSearch] = useState<string>('');
+  const [isAdminDropdownOpen, setIsAdminDropdownOpen] = useState<boolean>(false);
 
   // Pagination State
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -340,10 +344,11 @@ export const Communities: React.FC<CommunitiesProps> = ({ activeUser: propActive
   }, [filteredCommunities, validPage, pageSize]);
 
   // Candidate users for becoming community admin:
-  // - Super Admin & Executive Admin: all users are visible
-  // - District President: only users from their specific district appear as candidates
+  // - Exclude users who already have a district-level role or are already community_admin (except the currently assigned admin when editing)
+  // - Super Admin & Executive Admin: all eligible users are visible
+  // - District President: only eligible users from their specific district appear as candidates
   const candidateUsers = useMemo(() => {
-    const districtRoles = [
+    const excludedRoles = [
       'district_president',
       'district_coordinator',
       'district_gen_secretary',
@@ -352,38 +357,30 @@ export const Communities: React.FC<CommunitiesProps> = ({ activeUser: propActive
       'community_admin'
     ];
 
-    // District President / user with district context
-    if (isDistrictPresident || userDistrict) {
-      const target = (userDistrict || '').toLowerCase().trim();
+    const isEligible = (u: any) => {
+      if (formData.adminId && u.id === formData.adminId) return true;
+      const uDistRole = (u.districtRole || u.district_role || '').toLowerCase().trim();
+      const uRole = (u.role || '').toLowerCase().trim();
+      return !excludedRoles.includes(uDistRole) && !excludedRoles.includes(uRole);
+    };
 
+    // Super Admin / Executive Admin: show all eligible users regardless of their own district
+    if (isSuperOrExecutive) {
+      return availableUsers.filter(isEligible);
+    }
+
+    // District President: strictly restrict to their district
+    if (isDistrictPresident && userDistrict) {
+      const target = userDistrict.toLowerCase().trim();
       return availableUsers.filter((u) => {
-        // Remove users who already have a district-level role
-        if (districtRoles.includes(u.districtRole || '')) {
-          return false;
-        }
-
-        // If district is available, only show users from that district
-        if (target) {
-          const uDist = (u.district || '').toLowerCase().trim();
-          const uCity = (u.city || '').toLowerCase().trim();
-
-          return (
-            uDist === target ||
-            uCity === target ||
-            (formData.adminId && u.id === formData.adminId)
-          );
-        }
-
-        return true;
+        if (!isEligible(u)) return false;
+        const uDist = (u.district || '').toLowerCase().trim();
+        const uCity = (u.city || '').toLowerCase().trim();
+        return uDist === target || uCity === target;
       });
     }
 
-    // Super Admin / Executive
-    if (isSuperOrExecutive) {
-      return availableUsers;
-    }
-
-    return availableUsers;
+    return availableUsers.filter(isEligible);
   }, [
     availableUsers,
     isSuperOrExecutive,
@@ -392,15 +389,44 @@ export const Communities: React.FC<CommunitiesProps> = ({ activeUser: propActive
     formData.adminId,
   ]);
 
+  const filteredDistrictOptions = useMemo(() => {
+    const q = districtSearch.toLowerCase().trim();
+    if (!q) return STANDARD_DISTRICTS;
+    return STANDARD_DISTRICTS.filter((d) =>
+      d.id.toLowerCase().includes(q) ||
+      d.nameEn.toLowerCase().includes(q) ||
+      d.nameHi.toLowerCase().includes(q) ||
+      d.nameUr.toLowerCase().includes(q) ||
+      d.stateEn.toLowerCase().includes(q)
+    );
+  }, [districtSearch]);
+
+  const filteredCandidateUsers = useMemo(() => {
+    const q = adminSearch.toLowerCase().trim();
+    if (!q) return candidateUsers;
+    return candidateUsers.filter((u) =>
+      (u.name || '').toLowerCase().includes(q) ||
+      (u.email || '').toLowerCase().includes(q) ||
+      (u.phone || '').toLowerCase().includes(q) ||
+      (u.district || '').toLowerCase().includes(q) ||
+      (u.city || '').toLowerCase().includes(q)
+    );
+  }, [candidateUsers, adminSearch]);
+
   const handleOpenAdd = () => {
     setEditingId(null);
     setAvatarFile(null);
     setAvatarPreview('');
     setCoverFile(null);
     setCoverPreview('');
+    setDistrictSearch('');
+    setIsDistrictDropdownOpen(false);
+    setAdminSearch('');
+    setIsAdminDropdownOpen(false);
     setFormData({
       name: '',
-      city: userDistrict,
+      district: isDistrictPresident ? userDistrict : '',
+      city: isDistrictPresident ? userDistrict : '',
       state: activeUser?.state || 'Uttar Pradesh',
       adminName: '',
       adminRoleTitle: 'community_admin',
@@ -424,6 +450,10 @@ export const Communities: React.FC<CommunitiesProps> = ({ activeUser: propActive
     setAvatarPreview(c.avatar || '');
     setCoverFile(null);
     setCoverPreview(c.coverImage || '');
+    setDistrictSearch('');
+    setIsDistrictDropdownOpen(false);
+    setAdminSearch('');
+    setIsAdminDropdownOpen(false);
     const existingAdmin = availableUsers.find((u) => u.name === c.adminName || u.id === (c as any).adminId);
     setFormData({
       ...c,
@@ -541,7 +571,7 @@ export const Communities: React.FC<CommunitiesProps> = ({ activeUser: propActive
         await updateUser(formData.adminId, {
           districtRole: 'community_admin',
           district_role: 'community_admin',
-          district: finalFormData.city,
+          district: finalFormData.district || finalFormData.city,
           communityId: savedCommunity.id,
           communityName: savedCommunity.name,
         });
@@ -918,25 +948,94 @@ export const Communities: React.FC<CommunitiesProps> = ({ activeUser: propActive
                         className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-900 dark:text-white focus:border-emerald-500 outline-none"
                       />
                     </div>
-                    <div>
+                    <div className="relative">
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                         {tr('जिला', 'ضلع', 'District')}
                       </label>
-                      <select
+                      <input
+                        type="text"
                         required
-                        name="district"
                         value={formData.district || (isDistrictPresident ? userDistrict : '')}
+                        onChange={() => {}}
+                        className="sr-only"
+                        tabIndex={-1}
+                        aria-hidden="true"
+                      />
+                      <button
+                        type="button"
                         disabled={isDistrictPresident && !!userDistrict}
-                        onChange={handleChange}
-                        className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-900 dark:text-white focus:border-emerald-500 outline-none disabled:opacity-75 disabled:cursor-not-allowed"
+                        onClick={() => {
+                          setIsDistrictDropdownOpen((prev) => !prev);
+                          setIsAdminDropdownOpen(false);
+                        }}
+                        className="w-full flex items-center justify-between bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2 text-sm text-left text-slate-900 dark:text-white focus:border-emerald-500 outline-none disabled:opacity-75 disabled:cursor-not-allowed"
                       >
-                        <option value="">{tr('-- जिला चुनें --', '-- ضلع منتخب کریں --', '-- Select District --')}</option>
-                        {STANDARD_DISTRICTS.map((d) => (
-                          <option key={d.id} value={d.id}>
-                            {language === 'hi' ? d.nameHi : language === 'ur' ? d.nameUr : d.nameEn}
-                          </option>
-                        ))}
-                      </select>
+                        <span className={(formData.district || (isDistrictPresident ? userDistrict : '')) ? 'truncate' : 'text-slate-400 truncate'}>
+                          {(() => {
+                            const activeDistId = formData.district || (isDistrictPresident ? userDistrict : '');
+                            if (!activeDistId) return tr('-- जिला चुनें --', '-- ضلع منتخب کریں --', '-- Select District --');
+                            const matched = STANDARD_DISTRICTS.find((d) => d.id.toLowerCase() === activeDistId.toLowerCase());
+                            return matched
+                              ? (language === 'hi' ? matched.nameHi : language === 'ur' ? matched.nameUr : matched.nameEn)
+                              : activeDistId;
+                          })()}
+                        </span>
+                        <ChevronDown className="w-4 h-4 text-slate-400 shrink-0 ml-2" />
+                      </button>
+
+                      {isDistrictDropdownOpen && !(isDistrictPresident && !!userDistrict) && (
+                        <div className="absolute z-30 mt-1 w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl overflow-hidden">
+                          <div className="p-2 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2">
+                            <Search className="w-4 h-4 text-slate-400 shrink-0" />
+                            <input
+                              type="text"
+                              autoFocus
+                              value={districtSearch}
+                              onChange={(e) => setDistrictSearch(e.target.value)}
+                              placeholder={tr('जिला खोजें...', 'ضلع تلاش کریں...', 'Search district...')}
+                              className="w-full bg-transparent text-sm text-slate-900 dark:text-white outline-none placeholder:text-slate-400"
+                            />
+                            {districtSearch && (
+                              <button type="button" onClick={() => setDistrictSearch('')} className="text-slate-400 hover:text-slate-600">
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                          <div className="max-h-56 overflow-y-auto">
+                            {filteredDistrictOptions.length === 0 ? (
+                              <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-3">
+                                {tr('कोई जिला नहीं मिला', 'کوئی ضلع نہیں ملا', 'No district found')}
+                              </p>
+                            ) : (
+                              filteredDistrictOptions.map((d) => {
+                                const isSelected = (formData.district || '').toLowerCase() === d.id.toLowerCase();
+                                return (
+                                  <button
+                                    key={d.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setFormData((prev) => ({
+                                        ...prev,
+                                        district: d.id,
+                                        city: prev.city || d.nameEn,
+                                      }));
+                                      setIsDistrictDropdownOpen(false);
+                                    }}
+                                    className={`w-full px-3.5 py-2 text-left text-sm flex items-center justify-between hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors ${isSelected ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-900 dark:text-white'}`}
+                                  >
+                                    <span className="truncate">
+                                      {language === 'hi' ? d.nameHi : language === 'ur' ? d.nameUr : d.nameEn}
+                                      <span className="text-xs text-slate-400 ml-1.5">({d.stateEn})</span>
+                                    </span>
+                                    {isSelected && <Check className="w-4 h-4 text-emerald-500 shrink-0" />}
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+                      )}
+
                       {isDistrictPresident && userDistrict && (
                         <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-1 font-medium flex items-center gap-1">
                           <MapPin className="w-3 h-3" />
@@ -965,23 +1064,107 @@ export const Communities: React.FC<CommunitiesProps> = ({ activeUser: propActive
                     {tr('व्यवस्थापक असाइन करें', 'ایڈمن تفویض کریں', 'Assign Admin')}
                   </h4>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
+                    <div className="relative">
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                         {tr('उपयोगकर्ता चुनें', 'صارف منتخب کریں', 'Select User (Admin)')}
                       </label>
-                      <select
-                        name="adminId"
-                        value={formData.adminId || ''}
-                        onChange={handleChange}
-                        className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-900 dark:text-white focus:border-emerald-500 outline-none"
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsAdminDropdownOpen((prev) => !prev);
+                          setIsDistrictDropdownOpen(false);
+                        }}
+                        className="w-full flex items-center justify-between bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2 text-sm text-left text-slate-900 dark:text-white focus:border-emerald-500 outline-none"
                       >
-                        <option value="">{tr('-- पंजीकृत उपयोगकर्ता चुनें --', '-- رجسٹرڈ صارف منتخب کریں --', '-- Select a registered user --')}</option>
-                        {candidateUsers.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.name} ({isSuperOrExecutive && `${u.district_role} - ${u.district}`})
-                          </option>
-                        ))}
-                      </select>
+                        <span className={formData.adminId ? 'truncate' : 'text-slate-400 truncate'}>
+                          {(() => {
+                            if (!formData.adminId) return tr('-- पंजीकृत उपयोगकर्ता चुनें --', '-- رجسٹرڈ صارف منتخب کریں --', '-- Select a registered user --');
+                            const selected = availableUsers.find((u) => u.id === formData.adminId);
+                            if (!selected) return formData.adminName || tr('-- पंजीकृत उपयोगकर्ता चुनें --', '-- رجسٹرڈ صارف منتخب کریں --', '-- Select a registered user --');
+                            const meta = [selected.email || selected.phone, selected.district].filter(Boolean).join(' • ');
+                            return meta ? `${selected.name} (${meta})` : selected.name;
+                          })()}
+                        </span>
+                        <ChevronDown className="w-4 h-4 text-slate-400 shrink-0 ml-2" />
+                      </button>
+
+                      {isAdminDropdownOpen && (
+                        <div className="absolute z-30 mt-1 w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl overflow-hidden">
+                          <div className="p-2 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2">
+                            <Search className="w-4 h-4 text-slate-400 shrink-0" />
+                            <input
+                              type="text"
+                              autoFocus
+                              value={adminSearch}
+                              onChange={(e) => setAdminSearch(e.target.value)}
+                              placeholder={tr('नाम, ईमेल, फ़ोन या जिला खोजें...', 'نام، ای میل، فون یا ضلع تلاش کریں...', 'Search name, email, phone or district...')}
+                              className="w-full bg-transparent text-sm text-slate-900 dark:text-white outline-none placeholder:text-slate-400"
+                            />
+                            {adminSearch && (
+                              <button type="button" onClick={() => setAdminSearch('')} className="text-slate-400 hover:text-slate-600">
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                          <div className="max-h-60 overflow-y-auto">
+                            {formData.adminId && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFormData((prev) => ({
+                                    ...prev,
+                                    adminId: '',
+                                    adminName: '',
+                                    adminRoleTitle: 'community_admin',
+                                  }));
+                                  setIsAdminDropdownOpen(false);
+                                }}
+                                className="w-full px-3.5 py-2 text-left text-xs text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 border-b border-slate-100 dark:border-slate-800"
+                              >
+                                {tr('-- चयन हटाएं --', '-- انتخاب ہٹائیں --', '-- Clear selection --')}
+                              </button>
+                            )}
+                            {filteredCandidateUsers.length === 0 ? (
+                              <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-3">
+                                {tr('कोई उपयोगकर्ता नहीं मिला', 'کوئی صارف نہیں ملا', 'No matching user found')}
+                              </p>
+                            ) : (
+                              filteredCandidateUsers.map((u) => {
+                                const isSelected = formData.adminId === u.id;
+                                const meta = [u.email || u.phone, u.district || u.city].filter(Boolean).join(' • ');
+                                return (
+                                  <button
+                                    key={u.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setFormData((prev) => ({
+                                        ...prev,
+                                        adminId: u.id,
+                                        adminName: u.name,
+                                        adminRoleTitle: 'community_admin',
+                                      }));
+                                      setIsAdminDropdownOpen(false);
+                                    }}
+                                    className={`w-full px-3.5 py-2 text-left flex items-center justify-between hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors border-b border-slate-100 dark:border-slate-800/60 last:border-b-0 ${isSelected ? 'bg-emerald-50 dark:bg-emerald-950/40' : ''}`}
+                                  >
+                                    <div className="min-w-0 flex-1 pr-2">
+                                      <p className={`text-sm font-semibold truncate ${isSelected ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-900 dark:text-white'}`}>
+                                        {u.name}
+                                      </p>
+                                      {meta && (
+                                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                          {meta}
+                                        </p>
+                                      )}
+                                    </div>
+                                    {isSelected && <Check className="w-4 h-4 text-emerald-500 shrink-0" />}
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+                      )}
                       {isDistrictPresident && userDistrict && (
                         <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-1 font-medium">
                           {tr(
