@@ -68,6 +68,7 @@ import { ExecutiveDashboard } from './KycTab';
 import { SuperAdminDashboard } from '../dashboards/SuperAdminDashboard';
 import { Communities } from './Communities';
 import { MyDonationsTab } from './MyDonationsTab';
+import { MonthlyPaymentsTab } from './MonthlyPaymentsTab';
 import { CampaignsTab } from './CampaignsTab';
 import { CreateCampaignTab } from './CreateCampaignTab';
 import { DistrictDashboard } from '../dashboards/DistrictDashboard';
@@ -400,6 +401,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         icon: CreditCard,
       });
       commonMenus.push({
+        id: 'monthly_payments',
+        label: t('admin.tabMonthlyPayments', 'Monthly Payment'),
+        icon: Calendar,
+      });
+      commonMenus.push({
         id: 'nominee_details',
         label: t('admin.tabNominee', 'Nominee Details'),
         icon: UserCheck,
@@ -426,6 +432,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           { id: 'financial_analytics', label: t('admin.tabFinancialAnalytics', 'Financial Analytics'), icon: TrendingUp },
           { id: 'kyc_queue', label: t('admin.tabKycQueue', 'KYC Approvals'), icon: UserCheck },
           { id: 'utr_audit', label: t('admin.tabUtrAudit', 'UTR Payment Desk'), icon: ShieldCheck },
+          { id: 'monthly_payments', label: t('admin.tabMonthlyPayments', 'Monthly Payment'), icon: Calendar },
           { id: 'campaigns', label: t('admin.tabCampaigns', 'Manage Campaigns'), icon: PlusCircle },
           { id: 'communities_manage', label: t('admin.tabCommunitiesManage', 'Manage Communities'), icon: Building2 },
           { id: 'users_manage', label: t('admin.tabUsersManage', 'Manage Users'), icon: Users },
@@ -447,6 +454,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           { id: 'financial_analytics', label: t('admin.tabFinancialAnalytics', 'Financial Analytics'), icon: TrendingUp },
           { id: 'kyc_queue', label: t('admin.tabKycQueue', 'KYC Approvals'), icon: UserCheck },
           { id: 'utr_audit', label: t('admin.tabUtrAudit', 'UTR Payment Desk'), icon: ShieldCheck },
+          { id: 'monthly_payments', label: t('admin.tabMonthlyPayments', 'Monthly Payment'), icon: Calendar },
           { id: 'campaigns', label: t('admin.tabCampaigns', 'Manage Campaigns'), icon: PlusCircle },
           { id: 'communities_manage', label: t('admin.tabCommunitiesManage', 'Manage Communities'), icon: Building2 },
           { id: 'users_manage', label: t('admin.tabUsersManage', 'Manage Users'), icon: Users },
@@ -1202,6 +1210,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 activeUser={activeUser}
                 onOpenDonate={() => onOpenDonate()}
                 onSelectDonationReceipt={onSelectDonationReceipt}
+              />
+            )}
+
+            {/* 2b. MONTHLY PAYMENTS TAB */}
+            {activeTab === 'monthly_payments' && (
+              <MonthlyPaymentsTab
+                activeUser={activeUser}
+                currentRole={normalizedRole}
               />
             )}
 

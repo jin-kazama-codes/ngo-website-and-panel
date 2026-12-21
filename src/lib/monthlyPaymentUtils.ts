@@ -150,7 +150,7 @@ function parseDateSafe(raw: unknown): Date | null {
 
 function isMonthlyFeeDonation(d: Donation): boolean {
   const pType = (d.paymentType || d.payment_type || '').trim();
-  if (pType === 'member_monthly' || pType === 'female_monthly' || pType === 'combined_monthly') {
+  if (pType === 'member_monthly' || pType === 'female_monthly') {
     return true;
   }
   if (parseMonthlyBreakdown(d.monthlyBreakdown ?? d.monthly_breakdown)) {
@@ -169,7 +169,7 @@ function matchesPrimaryMonthly(d: Donation): boolean {
     return breakdown.some((b) => b.targetType === 'primary');
   }
   const pType = (d.paymentType || d.payment_type || '').trim();
-  if (pType === 'member_monthly' || pType === 'combined_monthly') {
+  if (pType === 'member_monthly') {
     return true;
   }
   if (pType === 'female_monthly' || pType === 'donation') {

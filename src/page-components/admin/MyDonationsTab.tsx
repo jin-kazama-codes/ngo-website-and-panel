@@ -208,7 +208,7 @@ export const MyDonationsTab: React.FC<MyDonationsTabProps> = ({
       try {
         setLoading(true);
         const data = await getDonations(activeUser.id);
-        setDonations(data);
+        setDonations(data.filter((d) => !isMonthlyFeeRecord(d)));
       } catch (error) {
         console.error('Error fetching donations:', error);
       } finally {
