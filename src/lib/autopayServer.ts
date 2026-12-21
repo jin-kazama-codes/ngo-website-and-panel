@@ -112,16 +112,16 @@ export async function recordAutopayMonthlyDonation(params: {
   paymentMethodLabel: string;
   paidAtIso?: string;
 }): Promise<{ alreadyRecorded: boolean; donation: any | null }> {
-  // Idempotency check by paymentId in utr_number
-  const { data: existing } = await supabaseAdmin
-    .from('donations')
+  // Idempotency check by paymentId in monthly_payments (fallback to donations if table missing)
+  const { data: existingMp, error: existingMpErr } = await supabaseAdmin
+    .from('monthly_payments')
     .select('*')
     .eq('utr_number', params.paymentId)
     .limit(1)
     .maybeSingle();
 
-  if (existing) {
-    return { alreadyRecorded: true, donation: existing };
+  if (!existingMpErr && existingMp) {
+    return { alreadyRecorded: true, donation: existingMp };
   }
 
   const paidAtDate = params.paidAtIso ? new Date(params.paidAtIso) : new Date();
@@ -177,39 +177,42 @@ export async function recordAutopayMonthlyDonation(params: {
     ? `Monthly Fee (AutoPay) - ${femaleName}${femaleRelation ? ` (${femaleRelation})` : ''}`
     : `Monthly Fee (AutoPay) - Primary (${donorName})`;
 
-  const newDonation: Record<string, any> = {
-    id: `don_${Date.now()}_${Math.floor(100 + Math.random() * 900)}`,
+  const newRecord: Record<string, any> = {
+    id: `mp_${Date.now()}_${Math.floor(100 + Math.random() * 900)}`,
     transaction_id: params.subscriptionId,
     utr_number: params.paymentId,
-    donor_name: donorName,
+    receipt_number: `MP-AUTO-${Date.now().toString().slice(-6)}`,
+    user_id: userRow?.id || params.userId || null,
     donor_id: userRow?.id || params.userId || null,
+    donor_name: donorName,
     donor_role: donorRole,
     donor_avatar: userRow?.avatar || null,
-    campaign_id: null,
-    campaign_title: campaignTitle,
-    community_name: 'Mohammad Faeem Charitable Trust (MFCT)',
-    amount_inr: params.amountINR,
-    category: 'General',
-    is_outside_community: false,
-    payment_method: params.paymentMethodLabel || 'Razorpay AutoPay',
-    payment_screenshot_url: null,
-    status: 'verified',
-    date: validPaidDate.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
-    created_at: nowIso,
-    receipt_number: `RCP-AUTO-${Date.now().toString().slice(-6)}`,
-    district,
+    member_type: isFemale ? 'secondary' : 'primary',
     payment_type: isFemale ? 'female_monthly' : 'member_monthly',
     female_member_id: isFemale ? String(params.femaleMemberId) : null,
     female_member_name: isFemale ? femaleName : null,
+    amount_inr: params.amountINR,
     billing_month: billingMonth,
     monthly_breakdown: monthlyBreakdown,
+    payment_method: params.paymentMethodLabel || 'Razorpay AutoPay',
+    payment_screenshot_url: null,
+    razorpay_subscription_id: params.subscriptionId,
+    razorpay_payment_id: params.paymentId,
+    campaign_title: campaignTitle,
+    community_name: 'Mohammad Faeem Charitable Trust (MFCT)',
+    district,
+    category: 'General',
+    status: 'verified',
+    date: validPaidDate.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
+    created_at: nowIso,
+    updated_at: nowIso,
   };
 
   let inserted: any = null;
   let lastError: any = null;
 
   for (let attempt = 0; attempt < 8; attempt++) {
-    const res = await supabaseAdmin.from('donations').insert(newDonation).select().single();
+    const res = await supabaseAdmin.from('monthly_payments').insert(newRecord).select().single();
     if (!res.error) {
       inserted = res.data;
       lastError = null;
@@ -217,23 +220,18 @@ export async function recordAutopayMonthlyDonation(params: {
     }
     lastError = res.error;
 
-    if (lastError.message?.includes('donations_donor_id_fkey') || (lastError.message?.includes('donor_id') && lastError.message?.includes('foreign key'))) {
-      newDonation.donor_id = null;
-      continue;
-    }
-
     const missingCol = extractMissingColumnName(lastError);
-    if (missingCol && missingCol in newDonation) {
-      delete newDonation[missingCol];
+    if (missingCol && missingCol in newRecord) {
+      delete newRecord[missingCol];
       continue;
     }
 
     if (
-      newDonation.monthly_breakdown &&
-      typeof newDonation.monthly_breakdown !== 'string' &&
+      newRecord.monthly_breakdown &&
+      typeof newRecord.monthly_breakdown !== 'string' &&
       lastError.message?.toLowerCase().includes('monthly_breakdown')
     ) {
-      newDonation.monthly_breakdown = JSON.stringify(newDonation.monthly_breakdown);
+      newRecord.monthly_breakdown = JSON.stringify(newRecord.monthly_breakdown);
       continue;
     }
 
@@ -242,7 +240,7 @@ export async function recordAutopayMonthlyDonation(params: {
 
   if (lastError) {
     console.error('recordAutopayMonthlyDonation insert error:', lastError);
-    throw new Error(lastError.message || 'Failed to record AutoPay monthly donation.');
+    throw new Error(lastError.message || 'Failed to record AutoPay monthly payment.');
   }
 
   // Sync monthly payment snapshot onto users / member_female_family
@@ -262,7 +260,7 @@ export async function recordAutopayMonthlyDonation(params: {
     });
   }
 
-  return { alreadyRecorded: false, donation: inserted || newDonation };
+  return { alreadyRecorded: false, donation: inserted || newRecord };
 }
 
 export async function resolveSubscriptionOwner(

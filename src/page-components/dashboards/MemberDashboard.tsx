@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { User, Donation, FemaleFamilyMember } from '../../types';
 import { getDonations } from '../../services/donationService';
+import { getMonthlyPayments } from '../../services/monthlyPaymentService';
 import { getFemaleFamilyMembers } from '../../services/memberService';
 import {
   disablePrimaryMonthlyAutopay,
@@ -72,11 +73,15 @@ export const MemberDashboard: React.FC<MemberDashboardProps> = ({
       return;
     }
     try {
-      const [dons, fams] = await Promise.all([
+      const [dons, monthlyPays, fams] = await Promise.all([
         getDonations(user.id, undefined, 200).catch(() => []),
+        getMonthlyPayments({ userId: user.id, limit: 200 }).catch(() => []),
         getFemaleFamilyMembers(user.id).catch(() => []),
       ]);
-      setUserDonations(dons || []);
+      // Combine monthly_payments rows (primary source) with donations so summary always reflects both
+      const seenIds = new Set(monthlyPays.map((m) => m.id));
+      const merged = [...monthlyPays, ...(dons || []).filter((d) => !seenIds.has(d.id))];
+      setUserDonations(merged);
       setFemaleMembers(fams || []);
     } catch (err) {
       console.error(err);
