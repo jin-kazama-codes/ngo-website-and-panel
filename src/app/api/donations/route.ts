@@ -122,7 +122,17 @@ export async function GET(request: Request) {
     const { data, error } = await query;
     if (error) throw error;
 
-    let results = data ?? [];
+    let results = (data ?? []).filter((r: any) => {
+      const pType = String(r.payment_type || '').trim();
+      if (pType === 'member_monthly' || pType === 'female_monthly') {
+        return false;
+      }
+      const title = String(r.campaign_title || '').toLowerCase();
+      if (!pType && title.startsWith('monthly fee')) {
+        return false;
+      }
+      return true;
+    });
 
     // Query users for donor avatars if missing
     try {
@@ -272,6 +282,68 @@ export async function POST(request: Request) {
     const rawFemaleMemberName = body.femaleMemberName || body.female_member_name || null;
     const rawBillingMonth = body.billingMonth || body.billing_month || null;
     const rawMonthlyBreakdown = body.monthlyBreakdown || body.monthly_breakdown || null;
+
+    const isMonthlyRecord =
+      rawPaymentType === 'member_monthly' ||
+      rawPaymentType === 'female_monthly';
+
+    if (isMonthlyRecord) {
+      const memberType =
+        rawPaymentType === 'female_monthly' || Boolean(rawFemaleMemberId)
+          ? 'secondary'
+          : 'primary';
+
+      const monthlyRecord: Record<string, any> = {
+        id: body.id || `mp_${Date.now()}_${Math.floor(100 + Math.random() * 900)}`,
+        transaction_id: verifiedTransactionId,
+        utr_number: utrNumber || null,
+        receipt_number: body.receiptNumber || body.receipt_number || `MP-${Date.now().toString().slice(-6)}`,
+        user_id: donorId,
+        donor_id: donorId,
+        donor_name: donorName,
+        donor_role: body.donorRole || body.donor_role || 'member',
+        donor_avatar: body.donorAvatar || body.donor_avatar || null,
+        member_type: memberType,
+        payment_type: rawPaymentType,
+        female_member_id: rawFemaleMemberId,
+        female_member_name: rawFemaleMemberName,
+        amount_inr: amountINR,
+        billing_month: rawBillingMonth,
+        monthly_breakdown: rawMonthlyBreakdown,
+        payment_method: verifiedPaymentMethod,
+        payment_screenshot_url: paymentScreenshotUrl || null,
+        razorpay_subscription_id: body.razorpaySubscriptionId || body.razorpay_subscription_id || null,
+        razorpay_payment_id: razorpayPaymentId || null,
+        campaign_title: body.campaignTitle || body.campaign_title || 'Monthly Fee',
+        community_name: body.communityName || body.community_name || 'Mohammad Faeem Charitable Trust (MFCT)',
+        district: body.district || null,
+        category: body.category || 'General',
+        status: initialStatus,
+        date: body.date || new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+
+      const { data: mpData, error: mpError } = await supabaseAdmin
+        .from('monthly_payments')
+        .insert(monthlyRecord)
+        .select()
+        .single();
+
+      if (!mpError) {
+        return corsJson({
+          success: true,
+          data: {
+            ...mpData,
+            campaignId: 'general',
+            campaign_id: 'general',
+            donorId: mpData?.donor_id || rawDonorId || 'anonymous',
+            donor_id: mpData?.donor_id || rawDonorId || 'anonymous',
+          },
+        });
+      }
+      console.warn('Could not route monthly payment to monthly_payments table, falling back:', mpError.message);
+    }
 
     const newDonation: Record<string, any> = {
       id: body.id || `don_${Date.now()}`,
@@ -524,7 +596,7 @@ export async function PATCH(request: Request) {
         const pType = newlyVerifiedDonation.payment_type;
         if (
           newlyVerifiedDonation.donor_id &&
-          (primaryItem || pType === 'member_monthly' || pType === 'combined_monthly')
+          (primaryItem || pType === 'member_monthly')
         ) {
           const primaryAmount = Number(primaryItem?.amountINR || newlyVerifiedDonation.amount_inr || 0);
           await supabaseAdmin
