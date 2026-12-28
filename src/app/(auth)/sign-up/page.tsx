@@ -4,6 +4,11 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { User, Community, AccountDetails } from '../../../types';
 import {
+  INDIA_STATES_AND_DISTRICTS,
+  getDistrictsForState,
+  fetchPincodeDetails,
+} from '../../../data/indiaLocations';
+import {
   Upload,
   ArrowRight,
   UserCheck,
@@ -72,6 +77,9 @@ export default function SignUpPage() {
   const [pincode, setPincode] = useState('');
   const [district, setDistrict] = useState('');
   const [state, setState] = useState('');
+  const [isCustomDistrict, setIsCustomDistrict] = useState(false);
+  const [postOfficeOptions, setPostOfficeOptions] = useState<string[]>([]);
+  const [pincodeLoading, setPincodeLoading] = useState(false);
   const city = (villageTown.trim() || district.trim());
   const [religion, setReligion] = useState<'Hindu' | 'Muslim' | 'Sikh' | 'Christian' | ''>('');
   const [isMalikENisab, setIsMalikENisab] = useState<boolean | null>(null);
@@ -116,6 +124,36 @@ export default function SignUpPage() {
     navigator.clipboard.writeText(text);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 2000);
+  };
+
+  const availableDistricts = useMemo(() => getDistrictsForState(state), [state]);
+
+  const handlePincodeChange = async (val: string) => {
+    const cleaned = val.replace(/\D/g, '').slice(0, 6);
+    setPincode(cleaned);
+    if (cleaned.length < 6) {
+      setPostOfficeOptions([]);
+      return;
+    }
+    setPincodeLoading(true);
+    const result = await fetchPincodeDetails(cleaned);
+    setPincodeLoading(false);
+    if (!result) return;
+
+    setPostOfficeOptions(result.postOffices);
+    if (!state.trim() && result.state) {
+      setState(result.state);
+    }
+    if (!district.trim() && result.district) {
+      setDistrict(result.district);
+      setIsCustomDistrict(false);
+    }
+    if (!block.trim() && result.block) {
+      setBlock(result.block);
+    }
+    if (!postOffice.trim() && result.postOffices.length === 1) {
+      setPostOffice(result.postOffices[0]);
+    }
   };
 
   const [accountDetails, setAccountDetails] = useState<AccountDetails | null>(null);
@@ -879,60 +917,114 @@ export default function SignUpPage() {
                 </div>
               </div>
 
-              {/* 1. Hno & 2. Village/Town */}
+              {/* 1. State * & 2. District * (Cascading Dropdowns) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                    {tr('मकान संख्या (H.No.)', 'مکان نمبر (H.No.)', 'House No. (H.No.)')}
+                    {tr('राज्य (State) *', 'ریاست (State) *', 'State *')}
                   </label>
                   <div className="relative">
                     <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                      <Home className="w-4 h-4" />
+                      <MapPin className="w-4 h-4" />
                     </div>
-                    <input
-                      type="text"
-                      placeholder={tr('उदा. 12B या वार्ड नं. 4', 'مثال: 12B یا وارڈ 4', 'e.g. 12B / Ward No. 4')}
-                      value={houseNo}
-                      onChange={(e) => setHouseNo(e.target.value)}
+                    <select
+                      required
+                      value={state}
+                      onChange={(e) => {
+                        const nextState = e.target.value;
+                        setState(nextState);
+                        setDistrict('');
+                        setIsCustomDistrict(false);
+                      }}
                       className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-900 outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-500/10 transition-all"
-                    />
+                    >
+                      <option value="">{tr('राज्य चुनें', 'ریاست منتخب کریں', 'Select State')}</option>
+                      {INDIA_STATES_AND_DISTRICTS.map((s) => (
+                        <option key={s.nameEn} value={s.nameEn}>
+                          {language === 'hi'
+                            ? `${s.nameHi} (${s.nameEn})`
+                            : language === 'ur'
+                              ? `${s.nameUr} (${s.nameEn})`
+                              : s.nameEn}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
                 <div className="space-y-1.5">
                   <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                    {tr('गाँव / कस्बा (Village / Town)', 'گاؤں / قصبہ (Village / Town)', 'Village / Town')}
+                    {tr('ज़िला (District) *', 'ضلع (District) *', 'District *')}
                   </label>
                   <div className="relative">
                     <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                      <Building2 className="w-4 h-4" />
+                      <MapPin className="w-4 h-4" />
                     </div>
+                    <select
+                      required={!isCustomDistrict}
+                      disabled={!state}
+                      value={isCustomDistrict ? '__OTHER__' : district}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === '__OTHER__') {
+                          setIsCustomDistrict(true);
+                          setDistrict('');
+                        } else {
+                          setIsCustomDistrict(false);
+                          setDistrict(val);
+                        }
+                      }}
+                      className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-900 outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-500/10 transition-all disabled:bg-slate-100 disabled:text-slate-400"
+                    >
+                      <option value="">
+                        {state
+                          ? tr('ज़िला चुनें', 'ضلع منتخب کریں', 'Select District')
+                          : tr('पहले राज्य चुनें', 'پہلے ریاست منتخب کریں', 'Select State first')}
+                      </option>
+                      {availableDistricts.map((d) => (
+                        <option key={d.id} value={d.nameEn}>
+                          {language === 'hi' && d.nameHi !== d.nameEn
+                            ? `${d.nameHi} (${d.nameEn})`
+                            : language === 'ur' && d.nameUr !== d.nameEn
+                              ? `${d.nameUr} (${d.nameEn})`
+                              : d.nameEn}
+                        </option>
+                      ))}
+                      {state && (
+                        <option value="__OTHER__">
+                          {tr('अन्य (स्वयं लिखें)', 'دیگر (خود لکھیں)', 'Other (Type manually)')}
+                        </option>
+                      )}
+                    </select>
+                  </div>
+                  {isCustomDistrict && (
                     <input
                       type="text"
-                      placeholder={tr('उदा. शेरगढ़ / भोजीपुरा', 'مثال: شیرگڑھ / قصبہ', 'e.g. Shergarh / Town name')}
-                      value={villageTown}
-                      onChange={(e) => setVillageTown(e.target.value)}
-                      className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-900 outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-500/10 transition-all"
+                      required
+                      placeholder={tr('ज़िले का नाम लिखें', 'ضلع کا نام لکھیں', 'Enter District Name')}
+                      value={district}
+                      onChange={(e) => setDistrict(e.target.value)}
+                      className="mt-2 w-full px-4 py-2.5 rounded-xl border border-emerald-500 bg-white text-sm font-medium text-slate-900 outline-none focus:ring-4 focus:ring-emerald-500/10 transition-all"
                     />
-                  </div>
+                  )}
                 </div>
               </div>
 
-              {/* 3. Post Office & 4. Block */}
+              {/* 3. Tehsil & 4. Block */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                    {tr('डाकघर (Post Office)', 'پوسٹ آفس (Post Office)', 'Post Office')}
+                    {tr('तहसील (Tehsil)', 'تحصیل (Tehsil)', 'Tehsil')}
                   </label>
                   <div className="relative">
                     <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                      <Mail className="w-4 h-4" />
+                      <Landmark className="w-4 h-4" />
                     </div>
                     <input
                       type="text"
-                      placeholder={tr('उदा. मुख्य डाकघर', 'مثال: مرکزی ڈاکخانہ', 'e.g. Main Post Office')}
-                      value={postOffice}
-                      onChange={(e) => setPostOffice(e.target.value)}
+                      placeholder={tr('उदा. मीरगंज / सदर', 'مثال: میر گنج / صدر', 'e.g. Meerganj / Sadar')}
+                      value={tehsil}
+                      onChange={(e) => setTehsil(e.target.value)}
                       className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-900 outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-500/10 transition-all"
                     />
                   </div>
@@ -957,29 +1049,16 @@ export default function SignUpPage() {
                 </div>
               </div>
 
-              {/* 5. Tehsil & 6. PIN Code */}
+              {/* 5. PIN Code & 6. Post Office (Auto-loaded dropdown from PIN + manual input) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                    {tr('तहसील (Tehsil)', 'تحصیل (Tehsil)', 'Tehsil')}
-                  </label>
-                  <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                      <Landmark className="w-4 h-4" />
-                    </div>
-                    <input
-                      type="text"
-                      placeholder={tr('उदा. मीरगंज / सदर', 'مثال: میر گنج / صدر', 'e.g. Meerganj / Sadar')}
-                      value={tehsil}
-                      onChange={(e) => setTehsil(e.target.value)}
-                      className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-900 outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-500/10 transition-all"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
                     {tr('पिन कोड (PIN Code)', 'پن کوڈ (PIN Code)', 'PIN Code')}
+                    {pincodeLoading && (
+                      <span className="ml-2 text-[10px] font-semibold text-emerald-600 normal-case">
+                        {tr('खोजा जा रहा है...', 'تلاش جاری ہے...', 'Looking up...')}
+                      </span>
+                    )}
                   </label>
                   <div className="relative">
                     <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
@@ -989,31 +1068,70 @@ export default function SignUpPage() {
                       type="text"
                       inputMode="numeric"
                       maxLength={6}
-                      placeholder={tr('उदा. 243001', 'مثال: 243001', 'e.g. 243001')}
+                      placeholder={tr('उदा. 243001 (पोस्ट ऑफिस ऑटो-लोड होगा)', 'مثال: 243001', 'e.g. 243001')}
                       value={pincode}
-                      onChange={(e) => setPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      onChange={(e) => handlePincodeChange(e.target.value)}
+                      className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-900 outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-500/10 transition-all"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                    {tr('डाकघर (Post Office)', 'پوسٹ آفس (Post Office)', 'Post Office')}
+                  </label>
+                  {postOfficeOptions.length > 0 && (
+                    <select
+                      value={postOfficeOptions.includes(postOffice) ? postOffice : ''}
+                      onChange={(e) => {
+                        if (e.target.value) setPostOffice(e.target.value);
+                      }}
+                      className="mb-1.5 w-full px-3.5 py-2.5 rounded-xl border border-emerald-500/60 bg-emerald-50/40 text-xs font-bold text-emerald-800 outline-none focus:border-emerald-600"
+                    >
+                      <option value="">
+                        {tr(
+                          `${postOfficeOptions.length} डाकघर मिले — सूची से चुनें`,
+                          `${postOfficeOptions.length} پوسٹ آفس ملے — منتخب کریں`,
+                          `${postOfficeOptions.length} Post Offices found — Select`
+                        )}
+                      </option>
+                      {postOfficeOptions.map((po) => (
+                        <option key={po} value={po}>
+                          {po}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                      <Mail className="w-4 h-4" />
+                    </div>
+                    <input
+                      type="text"
+                      placeholder={tr('उदा. मुख्य डाकघर', 'مثال: مرکزی ڈاکخانہ', 'e.g. Main Post Office')}
+                      value={postOffice}
+                      onChange={(e) => setPostOffice(e.target.value)}
                       className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-900 outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-500/10 transition-all"
                     />
                   </div>
                 </div>
               </div>
 
-              {/* 7. District * & 8. State * */}
+              {/* 7. Village/Town & 8. House No */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                    {tr('ज़िला (District) *', 'ضلع (District) *', 'District *')}
+                    {tr('गाँव / कस्बा (Village / Town)', 'گاؤں / قصبہ (Village / Town)', 'Village / Town')}
                   </label>
                   <div className="relative">
                     <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                      <MapPin className="w-4 h-4" />
+                      <Building2 className="w-4 h-4" />
                     </div>
                     <input
                       type="text"
-                      required
-                      placeholder={tr('उदा. बरेली', 'مثال: بریلی', 'e.g. Bareilly')}
-                      value={district}
-                      onChange={(e) => setDistrict(e.target.value)}
+                      placeholder={tr('उदा. शेरगढ़ / भोजीपुरा', 'مثال: شیرگڑھ / قصبہ', 'e.g. Shergarh / Town name')}
+                      value={villageTown}
+                      onChange={(e) => setVillageTown(e.target.value)}
                       className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-900 outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-500/10 transition-all"
                     />
                   </div>
@@ -1021,18 +1139,17 @@ export default function SignUpPage() {
 
                 <div className="space-y-1.5">
                   <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                    {tr('राज्य (State) *', 'ریاست (State) *', 'State *')}
+                    {tr('मकान संख्या (H.No.)', 'مکان نمبر (H.No.)', 'House No. (H.No.)')}
                   </label>
                   <div className="relative">
                     <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                      <MapPin className="w-4 h-4" />
+                      <Home className="w-4 h-4" />
                     </div>
                     <input
                       type="text"
-                      required
-                      placeholder={tr('उदा. उत्तर प्रदेश', 'مثال: اتر پردیش', 'e.g. Uttar Pradesh')}
-                      value={state}
-                      onChange={(e) => setState(e.target.value)}
+                      placeholder={tr('उदा. 12B या वार्ड नं. 4', 'مثال: 12B یا وارڈ 4', 'e.g. 12B / Ward No. 4')}
+                      value={houseNo}
+                      onChange={(e) => setHouseNo(e.target.value)}
                       className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-900 outline-none focus:border-emerald-600 focus:ring-4 focus:ring-emerald-500/10 transition-all"
                     />
                   </div>

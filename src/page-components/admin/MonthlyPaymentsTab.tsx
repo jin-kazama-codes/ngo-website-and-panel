@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
-import { Donation, User, UserRole } from '../../types';
+import { AccountDetails, Donation, FemaleFamilyMember, User, UserRole } from '../../types';
 import {
   Calendar,
   Download,
@@ -15,12 +15,34 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Search,
+  Plus,
+  X,
+  CreditCard,
+  QrCode,
+  Copy,
+  Check,
+  Upload,
 } from 'lucide-react';
 import { DarkListSkeleton } from '../../components/Skeletons';
-import { getMonthlyPayments, MonthlyPaymentRecord } from '../../services/monthlyPaymentService';
+import { createMonthlyPayment, getMonthlyPayments, MonthlyPaymentRecord } from '../../services/monthlyPaymentService';
+import { getAccountDetails } from '../../services/adminService';
+import { getFemaleFamilyMembers } from '../../services/memberService';
+import { getUsers } from '../../services/userService';
+import { uploadImage } from '../../lib/storage';
+import {
+  openWebRazorpayCheckout,
+  RazorpayCheckoutError,
+} from '../../lib/razorpayClient';
 import { useLanguage } from '../../context/LanguageContext';
 import { downloadDonationPaymentSlip } from '../../lib/donationPaymentSlip';
-import { formatBillingMonthLabel, parseMonthlyBreakdown } from '../../lib/monthlyPaymentUtils';
+import {
+  FEMALE_MONTHLY_FEE_INR,
+  PRIMARY_MONTHLY_FEE_INR,
+  formatBillingMonthLabel,
+  getBillingMonthKey,
+  isMonthlyOptedIn,
+  parseMonthlyBreakdown,
+} from '../../lib/monthlyPaymentUtils';
 
 interface MonthlyPaymentsTabProps {
   activeUser: User;
@@ -50,17 +72,45 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
   const [records, setRecords] = useState<MonthlyPaymentRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [memberFilter, setMemberFilter] = useState<MemberFilter>('all');
+  const [adminStatusFilter, setAdminStatusFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
+  const [selectedAdminMonth, setSelectedAdminMonth] = useState(() => getBillingMonthKey());
+  const [allUsers, setAllUsers] = useState<User[]>([]);
+  const [allFemaleMembers, setAllFemaleMembers] = useState<FemaleFamilyMember[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
+  // Manual Monthly Payment Modal state
+  const [payModalOpen, setPayModalOpen] = useState(false);
+  const [accountDetails, setAccountDetails] = useState<AccountDetails | null>(null);
+  const [femaleMembers, setFemaleMembers] = useState<FemaleFamilyMember[]>([]);
+  const [payMemberType, setPayMemberType] = useState<'primary' | 'secondary'>('primary');
+  const [selectedFemaleId, setSelectedFemaleId] = useState('');
+  const [payAmount, setPayAmount] = useState(String(PRIMARY_MONTHLY_FEE_INR));
+  const [payBillingMonth, setPayBillingMonth] = useState(() => getBillingMonthKey());
+  const [payMethod, setPayMethod] = useState<'Razorpay' | 'UPI' | 'Bank Transfer'>('Razorpay');
+  const [payUtr, setPayUtr] = useState('');
+  const [payScreenshotFile, setPayScreenshotFile] = useState<File | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [submittingPay, setSubmittingPay] = useState(false);
+  const [payError, setPayError] = useState('');
+  const [paySuccess, setPaySuccess] = useState('');
+
   const loadMonthlyPayments = useCallback(async () => {
     try {
       setLoading(true);
-      const data = await getMonthlyPayments(
-        isAdminViewer ? { limit: 300 } : { userId: activeUser.id, limit: 200 }
-      );
+      const [data, usersList, femaleList] = await Promise.all([
+        getMonthlyPayments(
+          isAdminViewer ? { limit: 300 } : { userId: activeUser.id, limit: 200 }
+        ),
+        isAdminViewer ? getUsers().catch(() => []) : Promise.resolve([]),
+        isAdminViewer ? getFemaleFamilyMembers().catch(() => []) : Promise.resolve([]),
+      ]);
       setRecords(data);
+      if (isAdminViewer) {
+        setAllUsers(usersList || []);
+        setAllFemaleMembers(femaleList || []);
+      }
     } catch (err) {
       console.error('Error fetching monthly payments:', err);
     } finally {
@@ -79,6 +129,180 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
     window.addEventListener('mfct:donations-updated', onUpdated);
     return () => window.removeEventListener('mfct:donations-updated', onUpdated);
   }, [loadMonthlyPayments]);
+
+  useEffect(() => {
+    getAccountDetails()
+      .then((list) => {
+        if (list && list.length > 0) setAccountDetails(list[0]);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!activeUser?.id) return;
+    getFemaleFamilyMembers(activeUser.id)
+      .then((list) => {
+        setFemaleMembers(list || []);
+        if (list && list.length > 0) {
+          setSelectedFemaleId((prev) => prev || list[0].id);
+        }
+      })
+      .catch(() => {});
+  }, [activeUser?.id]);
+
+  const openManualPayModal = () => {
+    setPayMemberType('primary');
+    setPayAmount(String(PRIMARY_MONTHLY_FEE_INR));
+    setPayBillingMonth(getBillingMonthKey());
+    setPayMethod('Razorpay');
+    setPayUtr('');
+    setPayScreenshotFile(null);
+    setPayError('');
+    setPaySuccess('');
+    setPayModalOpen(true);
+  };
+
+  const handleCopy = (val: string, key: string) => {
+    if (!val) return;
+    navigator.clipboard?.writeText(val);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 2000);
+  };
+
+  const handleSubmitManualPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPayError('');
+    setPaySuccess('');
+
+    const numericAmount = Number(payAmount);
+    if (!numericAmount || numericAmount <= 0) {
+      setPayError(tr('कृपया मान्य राशि दर्ज करें।', 'براہ کرم درست رقم درج کریں۔', 'Please enter a valid amount.'));
+      return;
+    }
+
+    if (payMethod !== 'Razorpay') {
+      if (!payUtr.trim()) {
+        setPayError(tr('कृपया UTR / ट्रांजैक्शन नंबर दर्ज करें।', 'براہ کرم UTR / ٹرانزیکشن نمبر درج کریں۔', 'Please enter UTR / Transaction reference number.'));
+        return;
+      }
+      if (!payScreenshotFile) {
+        setPayError(tr('कृपया भुगतान स्क्रीनशॉट अपलोड करें।', 'براہ کرم ادائیگی کا اسکرین شاٹ اپلوڈ کریں۔', 'Please upload payment screenshot.'));
+        return;
+      }
+    }
+
+    const selectedFemale =
+      payMemberType === 'secondary'
+        ? femaleMembers.find((f) => f.id === selectedFemaleId)
+        : undefined;
+
+    if (payMemberType === 'secondary' && femaleMembers.length > 0 && !selectedFemale) {
+      setPayError(tr('कृपया महिला परिवार सदस्य चुनें।', 'براہ کرم خاتون خاندانی رکن منتخب کریں۔', 'Please select a female family member.'));
+      return;
+    }
+
+    setSubmittingPay(true);
+    try {
+      const donorName = activeUser?.name || 'MFCT Member';
+      const billingMonth = payBillingMonth.trim() || getBillingMonthKey();
+
+      if (payMethod === 'Razorpay') {
+        const proof = await openWebRazorpayCheckout({
+          amountINR: numericAmount,
+          purpose: 'donation',
+          description: `Monthly Fee (${billingMonth}) - ${
+            payMemberType === 'secondary' ? (selectedFemale?.name || 'Female Member') : donorName
+          }`.slice(0, 100),
+          notes: {
+            paymentType: payMemberType === 'secondary' ? 'female_monthly' : 'member_monthly',
+            billingMonth,
+            donorName,
+          },
+          prefill: {
+            name: donorName,
+            email: activeUser?.email || '',
+            contact: activeUser?.phone || '',
+          },
+        });
+
+        await createMonthlyPayment({
+          userId: activeUser?.id,
+          donorId: activeUser?.id,
+          donorName,
+          donorRole: activeUser?.role || 'member',
+          memberType: payMemberType,
+          paymentType: payMemberType === 'secondary' ? 'female_monthly' : 'member_monthly',
+          femaleMemberId: selectedFemale?.id,
+          femaleMemberName: selectedFemale?.name,
+          amountINR: numericAmount,
+          billingMonth,
+          paymentMethod: 'Razorpay',
+          transactionId: proof.paymentId,
+          razorpayPaymentId: proof.paymentId,
+          communityName: activeUser?.communityName || 'Mohammad Faeem Charitable Trust (MFCT)',
+          district: activeUser?.district,
+          status: 'verified',
+        });
+
+        window.dispatchEvent(new Event('mfct:donations-updated'));
+        await loadMonthlyPayments();
+        setPaySuccess(
+          tr(
+            'आपका मासिक भुगतान Razorpay के माध्यम से सफलतापूर्वक सत्यापित हो गया है।',
+            'آپ کی ماہانہ ادائیگی Razorpay کے ذریعے کامیابی سے تصدیق ہو گئی ہے۔',
+            'Your monthly payment has been verified via Razorpay.'
+          )
+        );
+        setTimeout(() => {
+          setPayModalOpen(false);
+          setPaySuccess('');
+        }, 1200);
+        return;
+      }
+
+      const uploadedUrl = await uploadImage('receipts', payScreenshotFile!);
+
+      await createMonthlyPayment({
+        userId: activeUser?.id,
+        donorId: activeUser?.id,
+        donorName,
+        donorRole: activeUser?.role || 'member',
+        memberType: payMemberType,
+        paymentType: payMemberType === 'secondary' ? 'female_monthly' : 'member_monthly',
+        femaleMemberId: selectedFemale?.id,
+        femaleMemberName: selectedFemale?.name,
+        amountINR: numericAmount,
+        billingMonth,
+        paymentMethod: payMethod,
+        utrNumber: payUtr.trim(),
+        paymentScreenshotUrl: uploadedUrl,
+        communityName: activeUser?.communityName || 'Mohammad Faeem Charitable Trust (MFCT)',
+        district: activeUser?.district,
+        status: 'pending_verification',
+      });
+
+      window.dispatchEvent(new Event('mfct:donations-updated'));
+      await loadMonthlyPayments();
+      setPaySuccess(
+        tr(
+          'आपका मैनुअल मासिक भुगतान सत्यापन के लिए सबमिट कर दिया गया है।',
+          'آپ کی ماہانہ ادائیگی تصدیق کے لیے جمع کر دی گئی ہے۔',
+          'Your manual monthly payment has been submitted for verification.'
+        )
+      );
+      setTimeout(() => {
+        setPayModalOpen(false);
+        setPaySuccess('');
+      }, 1200);
+    } catch (err: any) {
+      if (err instanceof RazorpayCheckoutError && err.code === 'CANCELLED') {
+        return;
+      }
+      setPayError(err?.message || tr('भुगतान सबमिट करने में समस्या आई।', 'ادائیگی جمع کرنے میں خرابی آئی۔', 'Failed to submit monthly payment.'));
+    } finally {
+      setSubmittingPay(false);
+    }
+  };
 
   const filteredRecords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -129,11 +353,112 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
     [records]
   );
 
-  const totalPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
+  const monthRecordsAll = useMemo(() => {
+    const m = selectedAdminMonth.trim();
+    return records.filter((rec) => {
+      if (rec.status === 'rejected') return false;
+      if (!m) return true;
+      const direct = rec.billingMonth || rec.billing_month || '';
+      return direct === m;
+    });
+  }, [records, selectedAdminMonth]);
+
+  const monthPaidRecords = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return monthRecordsAll.filter((rec) => {
+      if (memberFilter === 'primary' && rec.memberType === 'secondary') return false;
+      if (memberFilter === 'secondary' && rec.memberType === 'primary') return false;
+      if (!q) return true;
+      return (
+        (rec.donorName || '').toLowerCase().includes(q) ||
+        (rec.femaleMemberName || '').toLowerCase().includes(q) ||
+        (rec.utrNumber || '').toLowerCase().includes(q) ||
+        (rec.receiptNumber || '').toLowerCase().includes(q)
+      );
+    });
+  }, [monthRecordsAll, memberFilter, searchQuery]);
+
+  const unpaidMembers = useMemo(() => {
+    if (!isAdminViewer) return [];
+    const q = searchQuery.trim().toLowerCase();
+    const paidPrimaryIds = new Set(
+      monthRecordsAll
+        .filter((r) => r.memberType !== 'secondary')
+        .map((r) => r.userId || r.donorId || '')
+        .filter(Boolean)
+    );
+    const paidFemaleIds = new Set(
+      monthRecordsAll
+        .filter((r) => r.memberType === 'secondary')
+        .map((r) => r.femaleMemberId || r.female_member_id || '')
+        .filter(Boolean)
+    );
+
+    const list: {
+      id: string;
+      name: string;
+      memberType: 'primary' | 'secondary';
+      subtitle: string;
+      phone: string;
+      amount: number;
+    }[] = [];
+
+    if (memberFilter !== 'secondary') {
+      for (const u of allUsers) {
+        if (u.status === 'rejected' || !isMonthlyOptedIn(u.monthly_payment ?? u.monthlyPayment)) continue;
+        if (!paidPrimaryIds.has(u.id)) {
+          const item = {
+            id: `u_${u.id}`,
+            name: u.name || 'Member',
+            memberType: 'primary' as const,
+            subtitle: u.district || u.city || tr('प्राथमिक सदस्य', 'پرائمری ممبر', 'Primary Member'),
+            phone: u.phone || '',
+            amount: PRIMARY_MONTHLY_FEE_INR,
+          };
+          if (!q || item.name.toLowerCase().includes(q) || item.phone.includes(q) || item.subtitle.toLowerCase().includes(q)) {
+            list.push(item);
+          }
+        }
+      }
+    }
+
+    if (memberFilter !== 'primary') {
+      for (const f of allFemaleMembers) {
+        if (f.status === 'rejected' || !isMonthlyOptedIn(f.monthly_payment)) continue;
+        if (!paidFemaleIds.has(f.id)) {
+          const item = {
+            id: `f_${f.id}`,
+            name: f.name || 'Female Member',
+            memberType: 'secondary' as const,
+            subtitle: f.relation || tr('महिला सदस्य', 'خاتون رکن', 'Female Member'),
+            phone: f.phone || '',
+            amount: FEMALE_MONTHLY_FEE_INR,
+          };
+          if (!q || item.name.toLowerCase().includes(q) || item.phone.includes(q) || item.subtitle.toLowerCase().includes(q)) {
+            list.push(item);
+          }
+        }
+      }
+    }
+
+    return list;
+  }, [isAdminViewer, monthRecordsAll, memberFilter, searchQuery, allUsers, allFemaleMembers, tr]);
+
+  const activeRecordsSource =
+    isAdminViewer && adminStatusFilter === 'paid' ? monthPaidRecords : filteredRecords;
+  const activeTotalCount =
+    isAdminViewer && adminStatusFilter === 'unpaid'
+      ? unpaidMembers.length
+      : activeRecordsSource.length;
+  const totalPages = Math.max(1, Math.ceil(activeTotalCount / pageSize));
   const safePage = Math.min(page, totalPages);
   const paginatedRecords = useMemo(
-    () => filteredRecords.slice((safePage - 1) * pageSize, safePage * pageSize),
-    [filteredRecords, safePage, pageSize]
+    () => activeRecordsSource.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [activeRecordsSource, safePage, pageSize]
+  );
+  const paginatedUnpaid = useMemo(
+    () => unpaidMembers.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [unpaidMembers, safePage, pageSize]
   );
 
   const handleFilterChange = (next: MemberFilter) => {
@@ -173,6 +498,17 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
                   'Your Primary and Secondary (Female Family) member monthly payment history is tracked separately here.'
                 )}
           </p>
+        </div>
+
+        <div className="z-10 flex items-center gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={openManualPayModal}
+            className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-white text-emerald-900 font-extrabold text-sm shadow-lg hover:bg-emerald-50 transition-all cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            {tr('मैनुअल भुगतान करें', 'مینوئل ادائیگی کریں', 'Pay Monthly Fee')}
+          </button>
         </div>
       </div>
 
@@ -231,6 +567,64 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
         </div>
       </div>
 
+      {/* Admin Paid / Unpaid Filter Bar */}
+      {isAdminViewer && (
+        <div className="rounded-2xl p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                { id: 'all', label: tr('सभी रिकॉर्ड', 'تمام ریکارڈ', 'All Records'), count: records.length },
+                { id: 'paid', label: tr('भुगतान किया (Paid)', 'ادائیگی کی (Paid)', 'Paid'), count: monthPaidRecords.length },
+                { id: 'unpaid', label: tr('भुगतान बाकी (Unpaid)', 'ادائیگی باقی (Unpaid)', 'Unpaid'), count: unpaidMembers.length },
+              ] as const
+            ).map((tab) => {
+              const active = adminStatusFilter === tab.id;
+              const activeCls =
+                tab.id === 'paid'
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : tab.id === 'unpaid'
+                    ? 'bg-rose-600 text-white border-rose-600'
+                    : 'bg-slate-800 text-white border-slate-800 dark:bg-emerald-700 dark:border-emerald-700';
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setAdminStatusFilter(tab.id);
+                    setPage(1);
+                  }}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ${
+                    active
+                      ? activeCls
+                      : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${active ? 'bg-white/20 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'}`}>
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+              {tr('माह:', 'مہینہ:', 'Month:')}
+            </span>
+            <input
+              type="month"
+              value={selectedAdminMonth}
+              onChange={(e) => {
+                setSelectedAdminMonth(e.target.value);
+                setPage(1);
+              }}
+              className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-emerald-600"
+            />
+          </div>
+        </div>
+      )}
+
       {/* Filters & Search */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -288,7 +682,53 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
           <div className="p-6">
             <DarkListSkeleton items={5} />
           </div>
-        ) : filteredRecords.length === 0 ? (
+        ) : isAdminViewer && adminStatusFilter === 'unpaid' ? (
+          unpaidMembers.length === 0 ? (
+            <div className="p-10 text-center space-y-2">
+              <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
+              <p className="font-bold text-slate-700 dark:text-slate-200">
+                {tr('इस माह सभी सदस्यों ने भुगतान कर दिया है!', 'اس ماہ تمام اراکین نے ادائیگی کر دی ہے!', 'All members have paid for this month!')}
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-800/70 text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-200 dark:border-slate-800">
+                    <th className="px-4 py-3 font-bold">{tr('सदस्य', 'رکن', 'Member')}</th>
+                    <th className="px-3 py-3 font-bold">{tr('प्रकार', 'قسم', 'Type')}</th>
+                    <th className="px-3 py-3 font-bold">{tr('जिला / संबंध', 'ضلع / رشتہ', 'District / Relation')}</th>
+                    <th className="px-3 py-3 font-bold">{tr('फ़ोन', 'فون', 'Phone')}</th>
+                    <th className="px-3 py-3 font-bold">{tr('स्थिति', 'حیثیت', 'Status')}</th>
+                    <th className="px-3 py-3 font-bold text-right">{tr('देय राशि', 'واجب الادا', 'Due Amount')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {paginatedUnpaid.map((m) => (
+                    <tr key={m.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                      <td className="px-4 py-3 font-bold text-slate-900 dark:text-white">{m.name}</td>
+                      <td className="px-3 py-3">
+                        <span className={`inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold ${m.memberType === 'secondary' ? 'bg-pink-100 text-pink-700 dark:bg-pink-950/60 dark:text-pink-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'}`}>
+                          {m.memberType === 'secondary' ? tr('महिला सदस्य', 'خاتون رکن', 'Female Member') : tr('प्राथमिक', 'پرائمری', 'Primary')}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-slate-600 dark:text-slate-300 text-xs">{m.subtitle}</td>
+                      <td className="px-3 py-3 font-mono text-xs text-slate-600 dark:text-slate-300">{m.phone || '—'}</td>
+                      <td className="px-3 py-3">
+                        <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                          {tr('भुगतान बाकी', 'ادائیگی باقی', 'Unpaid')}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-right font-extrabold font-mono text-rose-600 dark:text-rose-400">
+                        ₹{m.amount}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
+        ) : activeRecordsSource.length === 0 ? (
           <div className="p-12 text-center space-y-3">
             <div className="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-400">
               <Calendar className="w-7 h-7" />
@@ -464,8 +904,8 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
               <div className="flex items-center gap-2">
                 <span>
                   {tr('दिखा रहे हैं', 'دکھا رہے ہیں', 'Showing')}{' '}
-                  {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, filteredRecords.length)}{' '}
-                  {tr('में से', 'از', 'of')} {filteredRecords.length}
+                  {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, activeTotalCount)}{' '}
+                  {tr('में से', 'از', 'of')} {activeTotalCount}
                 </span>
                 <select
                   value={pageSize}
@@ -520,6 +960,301 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
           </>
         )}
       </div>
+
+      {/* Manual Monthly Payment Modal */}
+      {payModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 sticky top-0 bg-white dark:bg-slate-900 z-10">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-950 flex items-center justify-center text-emerald-600">
+                  <CreditCard className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-900 dark:text-white">
+                    {tr('मैनुअल मासिक भुगतान', 'مینوئل ماہانہ ادائیگی', 'Manual Monthly Payment')}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {tr('UPI या बैंक ट्रांसफर से शुल्क जमा करें', 'UPI یا بینک ٹرانسفر سے ادائیگی کریں', 'Pay monthly fee via UPI or Bank Transfer')}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPayModalOpen(false)}
+                className="p-2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitManualPayment} className="p-6 space-y-4">
+              {payError && (
+                <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs font-bold text-red-700 dark:text-red-300">
+                  {payError}
+                </div>
+              )}
+              {paySuccess && (
+                <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                  {paySuccess}
+                </div>
+              )}
+
+              {/* Member Type */}
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+                  {tr('सदस्य प्रकार चुनें', 'ممبر کی قسم منتخب کریں', 'Select Member Type')}
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPayMemberType('primary');
+                      setPayAmount(String(PRIMARY_MONTHLY_FEE_INR));
+                    }}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      payMemberType === 'primary'
+                        ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/50'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800'
+                    }`}
+                  >
+                    <div className={`text-xs font-extrabold ${payMemberType === 'primary' ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-800 dark:text-slate-100'}`}>
+                      {tr('प्राथमिक सदस्य', 'پرائمری ممبر', 'Primary Member')}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      ₹{PRIMARY_MONTHLY_FEE_INR} / {tr('माह', 'ماہ', 'mo')}
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPayMemberType('secondary');
+                      setPayAmount(String(FEMALE_MONTHLY_FEE_INR));
+                    }}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      payMemberType === 'secondary'
+                        ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/50'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800'
+                    }`}
+                  >
+                    <div className={`text-xs font-extrabold ${payMemberType === 'secondary' ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-800 dark:text-slate-100'}`}>
+                      {tr('महिला परिवार सदस्य', 'خاتون رکن', 'Female Member')}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      ₹{FEMALE_MONTHLY_FEE_INR} / {tr('माह', 'ماہ', 'mo')}
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* Female Member Selector */}
+              {payMemberType === 'secondary' && (
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+                    {tr('महिला सदस्य चुनें', 'خاتون رکن منتخب کریں', 'Select Female Member')}
+                  </label>
+                  {femaleMembers.length === 0 ? (
+                    <p className="text-xs text-amber-600 dark:text-amber-400">
+                      {tr('कोई महिला सदस्य पंजीकृत नहीं है', 'کوئی خاتون رکن رجسٹرڈ نہیں ہے', 'No female family member registered yet')}
+                    </p>
+                  ) : (
+                    <select
+                      value={selectedFemaleId}
+                      onChange={(e) => setSelectedFemaleId(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm font-semibold text-slate-900 dark:text-white outline-none focus:border-emerald-600"
+                    >
+                      {femaleMembers.map((fm) => (
+                        <option key={fm.id} value={fm.id}>
+                          {fm.name} ({fm.relation})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              )}
+
+              {/* Amount & Month */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+                    {tr('राशि (₹) *', 'رقم (₹) *', 'Amount (₹) *')}
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={payAmount}
+                    onChange={(e) => setPayAmount(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-bold text-slate-900 dark:text-white outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+                    {tr('माह (YYYY-MM)', 'مہینہ (YYYY-MM)', 'Month (YYYY-MM)')}
+                  </label>
+                  <input
+                    type="month"
+                    value={payBillingMonth}
+                    onChange={(e) => setPayBillingMonth(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-bold text-slate-900 dark:text-white outline-none focus:border-emerald-600"
+                  />
+                </div>
+              </div>
+
+              {/* Payment Method */}
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+                  {tr('भुगतान माध्यम', 'ادائیگی کا طریقہ', 'Payment Method')}
+                </label>
+                <div className="grid grid-cols-3 gap-2.5">
+                  {(['Razorpay', 'UPI', 'Bank Transfer'] as const).map((method) => {
+                    const active = payMethod === method;
+                    return (
+                      <button
+                        key={method}
+                        type="button"
+                        onClick={() => setPayMethod(method)}
+                        className={`flex items-center justify-center gap-1.5 rounded-xl border py-2.5 px-2 text-xs font-extrabold cursor-pointer ${
+                          active
+                            ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {method === 'UPI' ? <QrCode className="w-4 h-4" /> : <CreditCard className="w-4 h-4" />}
+                        <span className="truncate">{method}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {payMethod === 'Razorpay' ? (
+                <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/30 p-4">
+                  <p className="text-xs font-extrabold text-emerald-800 dark:text-emerald-300">
+                    {tr('तुरंत ऑनलाइन भुगतान (Razorpay)', 'فوری آن لائن ادائیگی (Razorpay)', 'Instant Online Payment (Razorpay)')}
+                  </p>
+                  <p className="text-[11px] text-emerald-700/80 dark:text-emerald-400/80 mt-1 leading-relaxed">
+                    {tr(
+                      'UPI, डेबिट/क्रेडिट कार्ड या नेटबैंकिंग से तुरंत भुगतान करें। भुगतान होते ही रसीद स्वतः सत्यापित हो जाएगी।',
+                      'UPI، کارڈ یا نیٹ بینکنگ سے فوری ادائیگی کریں۔ ادائیگی کے فوراً بعد رسید تصدیق ہو جائے گی۔',
+                      'Pay securely via UPI, Cards, or NetBanking. Your monthly payment is verified automatically.'
+                    )}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {/* NGO Account Details */}
+                  {accountDetails && (
+                    <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-4 space-y-2">
+                      {payMethod === 'UPI' ? (
+                        <div className="flex flex-col items-center gap-2">
+                          {accountDetails.qr_code_url && (
+                            <img
+                              src={accountDetails.qr_code_url}
+                              alt="UPI QR"
+                              className="w-36 h-36 object-contain rounded-xl bg-white p-1"
+                            />
+                          )}
+                          {accountDetails.upi_id && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(accountDetails.upi_id || '', 'upi')}
+                              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer"
+                            >
+                              <span>UPI: {accountDetails.upi_id}</span>
+                              {copiedKey === 'upi' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-slate-400" />}
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5 text-xs">
+                          {accountDetails.account_holder_name && (
+                            <p className="font-bold text-slate-800 dark:text-slate-100">{accountDetails.account_holder_name}</p>
+                          )}
+                          {accountDetails.bank_name && (
+                            <p className="text-slate-600 dark:text-slate-300">
+                              {accountDetails.bank_name} {accountDetails.branch_name ? `(${accountDetails.branch_name})` : ''}
+                            </p>
+                          )}
+                          {accountDetails.account_number && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(accountDetails.account_number || '', 'acc')}
+                              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono font-bold text-slate-800 dark:text-slate-200 cursor-pointer"
+                            >
+                              <span>A/C: {accountDetails.account_number}</span>
+                              {copiedKey === 'acc' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-slate-400" />}
+                            </button>
+                          )}
+                          {accountDetails.ifsc_code && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(accountDetails.ifsc_code || '', 'ifsc')}
+                              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono font-bold text-slate-800 dark:text-slate-200 cursor-pointer"
+                            >
+                              <span>IFSC: {accountDetails.ifsc_code}</span>
+                              {copiedKey === 'ifsc' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-slate-400" />}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* UTR Number */}
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+                      {tr('UTR / ट्रांजैक्शन नंबर *', 'UTR / ٹرانزیکشن نمبر *', 'UTR / Transaction Reference *')}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={payUtr}
+                      onChange={(e) => setPayUtr(e.target.value)}
+                      placeholder={tr('उदा. 412345678901', 'مثال: 412345678901', 'e.g. 412345678901')}
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white outline-none focus:border-emerald-600"
+                    />
+                  </div>
+
+                  {/* Screenshot Upload */}
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+                      {tr('भुगतान स्क्रीनशॉट *', 'ادائیگی کا اسکرین شاٹ *', 'Payment Screenshot *')}
+                    </label>
+                    <label className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-emerald-500/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-4 cursor-pointer hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition-all">
+                      <Upload className="w-6 h-6 text-emerald-600 mb-1.5" />
+                      <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                        {payScreenshotFile
+                          ? payScreenshotFile.name
+                          : tr('स्क्रीनशॉट चुनें', 'اسکرین شاٹ منتخب کریں', 'Select Payment Screenshot')}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => setPayScreenshotFile(e.target.files?.[0] || null)}
+                      />
+                    </label>
+                  </div>
+                </>
+              )}
+
+              <button
+                type="submit"
+                disabled={submittingPay}
+                className="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-md disabled:opacity-50 transition-all cursor-pointer"
+              >
+                {submittingPay
+                  ? tr('सबमिट हो रहा है...', 'جمع ہو رہا ہے...', 'Submitting...')
+                  : payMethod === 'Razorpay'
+                    ? tr(`Razorpay से ₹${payAmount || 0} भुगतान करें`, `Razorpay سے ₹${payAmount || 0} ادا کریں`, `Pay ₹${payAmount || 0} with Razorpay`)
+                    : tr('मासिक भुगतान सबमिट करें', 'ماہانہ ادائیگی جمع کریں', 'Submit Monthly Payment')}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -69,6 +69,7 @@ import { SuperAdminDashboard } from '../dashboards/SuperAdminDashboard';
 import { Communities } from './Communities';
 import { MyDonationsTab } from './MyDonationsTab';
 import { MonthlyPaymentsTab } from './MonthlyPaymentsTab';
+import { MonthlyPaymentReminder } from '../../components/MonthlyPaymentReminder';
 import { CampaignsTab } from './CampaignsTab';
 import { CreateCampaignTab } from './CreateCampaignTab';
 import { DistrictDashboard } from '../dashboards/DistrictDashboard';
@@ -1163,6 +1164,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             {/* 1. OVERVIEW TAB - Renders the selected Role Dashboard */}
             {activeTab === 'overview' && (
               <div>
+                <div className="mb-6">
+                  <MonthlyPaymentReminder
+                    user={activeUser}
+                    showPopupOnMount={true}
+                    onPayPress={() => setActiveTab('monthly_payments')}
+                  />
+                </div>
                 {normalizedRole === 'member' && (
                   <MemberDashboard
                     user={activeUser}
