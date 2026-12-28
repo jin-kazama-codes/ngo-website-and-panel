@@ -507,7 +507,7 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
             className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-white text-emerald-900 font-extrabold text-sm shadow-lg hover:bg-emerald-50 transition-all cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            {tr('मैनुअल भुगतान करें', 'مینوئل ادائیگی کریں', 'Pay Monthly Fee')}
+            {tr('मैनुअल भुगतान करें', 'مینوئل ادائیگی کریں', 'Pay Monthly Payment')}
           </button>
         </div>
       </div>
@@ -898,9 +898,12 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
                 </tbody>
               </table>
             </div>
+          </>
+        )}
 
-            {/* Pagination Footer */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+        {/* Pagination Footer (All Records, Paid & Unpaid) */}
+        {!loading && activeTotalCount > 0 && (
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
               <div className="flex items-center gap-2">
                 <span>
                   {tr('दिखा रहे हैं', 'دکھا رہے ہیں', 'Showing')}{' '}
@@ -957,7 +960,6 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
                 </button>
               </div>
             </div>
-          </>
         )}
       </div>
 
