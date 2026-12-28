@@ -898,9 +898,12 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
                 </tbody>
               </table>
             </div>
+          </>
+        )}
 
-            {/* Pagination Footer */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+        {/* Pagination Footer (All Records, Paid & Unpaid) */}
+        {!loading && activeTotalCount > 0 && (
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
               <div className="flex items-center gap-2">
                 <span>
                   {tr('दिखा रहे हैं', 'دکھا رہے ہیں', 'Showing')}{' '}
@@ -957,7 +960,6 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
                 </button>
               </div>
             </div>
-          </>
         )}
       </div>
 
