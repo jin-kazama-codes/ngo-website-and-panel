@@ -2,6 +2,7 @@
 
 import { AppStateProvider, useAppState } from '../providers/AppStateProvider';
 import { HomePage } from '../page-components/HomePage';
+import { MonthlyPaymentReminder } from '../components/MonthlyPaymentReminder';
 import { useRouter } from 'next/navigation';
 import type { HomeInitialData } from '../lib/serverData';
 
@@ -12,10 +13,17 @@ function HomeContent({ initialData }: { initialData?: HomeInitialData }) {
     handleOpenRegister,
     handleOpenZakatCalc,
     isAuthenticated,
+    activeUser,
   } = useAppState();
 
   return (
-    <HomePage
+    <>
+      {isAuthenticated && activeUser && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+          <MonthlyPaymentReminder user={activeUser} showPopupOnMount={false} />
+        </div>
+      )}
+      <HomePage
       initialData={initialData}
       onDonate={(c) => handleOpenDonate(c)}
       onOpenRegister={handleOpenRegister}
@@ -35,6 +43,7 @@ function HomeContent({ initialData }: { initialData?: HomeInitialData }) {
       }}
       onOpenZakatCalc={handleOpenZakatCalc}
     />
+    </>
   );
 }
 
