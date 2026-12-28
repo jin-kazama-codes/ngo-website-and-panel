@@ -507,7 +507,7 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
             className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-white text-emerald-900 font-extrabold text-sm shadow-lg hover:bg-emerald-50 transition-all cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            {tr('मैनुअल भुगतान करें', 'مینوئل ادائیگی کریں', 'Pay Monthly Fee')}
+            {tr('मैनुअल भुगतान करें', 'مینوئل ادائیگی کریں', 'Pay Monthly Payment')}
           </button>
         </div>
       </div>
