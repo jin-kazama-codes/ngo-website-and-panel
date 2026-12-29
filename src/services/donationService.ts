@@ -102,7 +102,7 @@ export async function getDonations(donorId?: string, campaignId?: string, limit?
     if (donorId) params.append('donorId', donorId);
     if (campaignId) params.append('campaignId', campaignId);
     if (limit) params.append('limit', String(limit));
-    const res = await fetch(`/api/donations?${params.toString()}`);
+    const res = await fetch(`/api/donations?${params.toString()}`, { cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP error ${res.status}`);
     const json = await res.json();
     return sortDonationsByLatest((json.data || []).map(mapDonationRow));
@@ -118,7 +118,7 @@ export async function getCampaignDonations(campaignId: string): Promise<Donation
 
 export async function getRecentDonations(limit = 10): Promise<Donation[]> {
   try {
-    const res = await fetch(`/api/donations?limit=${limit}`);
+    const res = await fetch(`/api/donations?limit=${limit}`, { cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP error ${res.status}`);
     const json = await res.json();
     return sortDonationsByLatest((json.data || []).map(mapDonationRow));

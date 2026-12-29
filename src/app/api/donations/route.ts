@@ -6,6 +6,8 @@ import {
   verifyAndInspectRazorpayPayment,
 } from '@/lib/razorpay';
 
+export const dynamic = 'force-dynamic';
+
 export async function OPTIONS() {
   return corsOptions();
 }
