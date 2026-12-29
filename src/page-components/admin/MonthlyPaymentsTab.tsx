@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
-import { AccountDetails, Donation, FemaleFamilyMember, User, UserRole } from '../../types';
+import { AccountDetails, Donation, FemaleFamilyMember, MemberBankDetails, MemberNominee, User, UserRole } from '../../types';
 import {
   Calendar,
   Download,
@@ -22,11 +22,16 @@ import {
   Copy,
   Check,
   Upload,
+  Eye,
+  Phone,
+  Mail,
+  MapPin,
+  ShieldCheck,
 } from 'lucide-react';
 import { DarkListSkeleton } from '../../components/Skeletons';
 import { createMonthlyPayment, getMonthlyPayments, MonthlyPaymentRecord } from '../../services/monthlyPaymentService';
 import { getAccountDetails } from '../../services/adminService';
-import { getFemaleFamilyMembers } from '../../services/memberService';
+import { getFemaleFamilyMembers, getMemberBankDetails, getMemberNominees } from '../../services/memberService';
 import { getUsers } from '../../services/userService';
 import { uploadImage } from '../../lib/storage';
 import {
@@ -95,6 +100,22 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
   const [submittingPay, setSubmittingPay] = useState(false);
   const [payError, setPayError] = useState('');
   const [paySuccess, setPaySuccess] = useState('');
+
+  // Admin View Details Modal state
+  interface MemberDetailsTarget {
+    memberType: 'primary' | 'secondary';
+    userId?: string;
+    femaleMemberId?: string;
+    fallbackName: string;
+    user?: User | null;
+    femaleMember?: FemaleFamilyMember | null;
+    primaryUser?: User | null;
+  }
+  const [detailsTarget, setDetailsTarget] = useState<MemberDetailsTarget | null>(null);
+  const [detailsExtraRecords, setDetailsExtraRecords] = useState<MonthlyPaymentRecord[]>([]);
+  const [detailsNominees, setDetailsNominees] = useState<MemberNominee[]>([]);
+  const [detailsBankAccounts, setDetailsBankAccounts] = useState<MemberBankDetails[]>([]);
+  const [loadingDetailsRecords, setLoadingDetailsRecords] = useState(false);
 
   const loadMonthlyPayments = useCallback(async () => {
     try {
@@ -396,6 +417,8 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
 
     const list: {
       id: string;
+      rawId: string;
+      primaryUserId?: string;
       name: string;
       memberType: 'primary' | 'secondary';
       subtitle: string;
@@ -409,6 +432,7 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
         if (!paidPrimaryIds.has(u.id)) {
           const item = {
             id: `u_${u.id}`,
+            rawId: u.id,
             name: u.name || 'Member',
             memberType: 'primary' as const,
             subtitle: u.district || u.city || tr('प्राथमिक सदस्य', 'پرائمری ممبر', 'Primary Member'),
@@ -428,6 +452,8 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
         if (!paidFemaleIds.has(f.id)) {
           const item = {
             id: `f_${f.id}`,
+            rawId: f.id,
+            primaryUserId: f.user_id,
             name: f.name || 'Female Member',
             memberType: 'secondary' as const,
             subtitle: f.relation || tr('महिला सदस्य', 'خاتون رکن', 'Female Member'),
@@ -460,6 +486,104 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
     () => unpaidMembers.slice((safePage - 1) * pageSize, safePage * pageSize),
     [unpaidMembers, safePage, pageSize]
   );
+
+  const openMemberDetails = useCallback(
+    async (opts: {
+      memberType: 'primary' | 'secondary';
+      userId?: string;
+      femaleMemberId?: string;
+      fallbackName: string;
+    }) => {
+      const cleanUserId = opts.userId && opts.userId !== 'anonymous' ? opts.userId : undefined;
+      const cleanFemaleId = opts.femaleMemberId || undefined;
+
+      const femaleMember =
+        opts.memberType === 'secondary' && cleanFemaleId
+          ? allFemaleMembers.find((f) => f.id === cleanFemaleId) || null
+          : null;
+
+      const resolvedPrimaryId = cleanUserId || femaleMember?.user_id;
+      const primaryUser = resolvedPrimaryId
+        ? allUsers.find((u) => u.id === resolvedPrimaryId) || null
+        : null;
+
+      setDetailsExtraRecords([]);
+      setDetailsNominees([]);
+      setDetailsBankAccounts([]);
+      setDetailsTarget({
+        memberType: opts.memberType,
+        userId: resolvedPrimaryId,
+        femaleMemberId: cleanFemaleId,
+        fallbackName: opts.fallbackName,
+        user: opts.memberType === 'primary' ? primaryUser : null,
+        femaleMember,
+        primaryUser,
+      });
+
+      if (resolvedPrimaryId) {
+        try {
+          setLoadingDetailsRecords(true);
+          const [fetched, nominees, bankAccounts] = await Promise.all([
+            getMonthlyPayments({ userId: resolvedPrimaryId, limit: 200 }).catch(() => []),
+            getMemberNominees(resolvedPrimaryId).catch(() => []),
+            getMemberBankDetails(resolvedPrimaryId).catch(() => []),
+          ]);
+          setDetailsExtraRecords(fetched || []);
+          setDetailsNominees(nominees || []);
+          setDetailsBankAccounts(bankAccounts || []);
+        } catch {
+          // Ignore; falls back to already-loaded records
+        } finally {
+          setLoadingDetailsRecords(false);
+        }
+      }
+    },
+    [allUsers, allFemaleMembers]
+  );
+
+  const detailsPayments = useMemo(() => {
+    if (!detailsTarget) return [];
+    const byId = new Map<string, MonthlyPaymentRecord>();
+    for (const r of records) byId.set(r.id, r);
+    for (const r of detailsExtraRecords) byId.set(r.id, r);
+    const merged = Array.from(byId.values());
+
+    const filtered = merged.filter((r) => {
+      if (detailsTarget.memberType === 'secondary') {
+        const fid = r.femaleMemberId || r.female_member_id;
+        if (detailsTarget.femaleMemberId && fid) {
+          return fid === detailsTarget.femaleMemberId;
+        }
+        return (
+          r.memberType === 'secondary' &&
+          (r.femaleMemberName || '').trim().toLowerCase() ===
+            detailsTarget.fallbackName.trim().toLowerCase()
+        );
+      }
+
+      const uid = r.userId || r.donorId;
+      if (detailsTarget.userId && uid && uid !== 'anonymous') {
+        return uid === detailsTarget.userId;
+      }
+      return (
+        (r.donorName || '').trim().toLowerCase() ===
+        detailsTarget.fallbackName.trim().toLowerCase()
+      );
+    });
+
+    return filtered.sort((a, b) => {
+      const ta = new Date(a.created_at || a.date || 0).getTime() || 0;
+      const tb = new Date(b.created_at || b.date || 0).getTime() || 0;
+      return tb - ta;
+    });
+  }, [detailsTarget, records, detailsExtraRecords]);
+
+  const detailsLinkedFemales = useMemo(() => {
+    if (!detailsTarget || detailsTarget.memberType !== 'primary' || !detailsTarget.userId) {
+      return [];
+    }
+    return allFemaleMembers.filter((f) => f.user_id === detailsTarget.userId);
+  }, [detailsTarget, allFemaleMembers]);
 
   const handleFilterChange = (next: MemberFilter) => {
     setMemberFilter(next);
@@ -701,6 +825,7 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
                     <th className="px-3 py-3 font-bold">{tr('फ़ोन', 'فون', 'Phone')}</th>
                     <th className="px-3 py-3 font-bold">{tr('स्थिति', 'حیثیت', 'Status')}</th>
                     <th className="px-3 py-3 font-bold text-right">{tr('देय राशि', 'واجب الادا', 'Due Amount')}</th>
+                    <th className="px-3 py-3 font-bold text-right">{tr('कार्रवाई', 'کارروائی', 'Actions')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -721,6 +846,23 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
                       </td>
                       <td className="px-3 py-3 text-right font-extrabold font-mono text-rose-600 dark:text-rose-400">
                         ₹{m.amount}
+                      </td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openMemberDetails({
+                              memberType: m.memberType,
+                              userId: m.memberType === 'primary' ? m.rawId : m.primaryUserId,
+                              femaleMemberId: m.memberType === 'secondary' ? m.rawId : undefined,
+                              fallbackName: m.name,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 dark:bg-sky-950/40 dark:hover:bg-sky-900/50 dark:text-sky-300 dark:border-sky-800 cursor-pointer transition-all"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          {tr('विवरण देखें', 'تفصیلات دیکھیں', 'View Details')}
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -758,7 +900,9 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
                     <th className="px-3 py-3">{tr('दिनांक', 'تاریخ', 'Date')}</th>
                     <th className="px-3 py-3">{tr('UTR / रेफ', 'UTR / ریفرنس', 'UTR / Ref')}</th>
                     <th className="px-3 py-3 text-right">{tr('राशि', 'رقم', 'Amount')}</th>
-                    <th className="px-3 py-3 text-right">{tr('पर्ची', 'پرچی', 'Slip')}</th>
+                    <th className="px-3 py-3 text-right">
+                      {isAdminViewer ? tr('कार्रवाई', 'کارروائی', 'Actions') : tr('पर्ची', 'پرچی', 'Slip')}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -870,27 +1014,49 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
                         </td>
 
                         <td className="px-3 py-3 text-right whitespace-nowrap">
-                          {rec.status === 'verified' ? (
-                            <button
-                              onClick={() => {
-                                try {
-                                  downloadDonationPaymentSlip(rec as Donation);
-                                } catch (err) {
-                                  window.alert(err instanceof Error ? err.message : 'Could not open payment slip.');
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {isAdminViewer && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openMemberDetails({
+                                    memberType: isSecondary ? 'secondary' : 'primary',
+                                    userId: rec.userId || rec.donorId,
+                                    femaleMemberId: rec.femaleMemberId || rec.female_member_id,
+                                    fallbackName:
+                                      isSecondary && rec.femaleMemberName
+                                        ? rec.femaleMemberName
+                                        : rec.donorName,
+                                  })
                                 }
-                              }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-all shadow-sm"
-                              style={{
-                                background: 'linear-gradient(135deg, var(--mfct-gold) 0%, #d4af37 100%)',
-                                color: 'var(--mfct-dark-green)',
-                              }}
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              {tr('पर्ची', 'پرچی', 'Slip')}
-                            </button>
-                          ) : (
-                            <span className="text-[10px] text-slate-400">—</span>
-                          )}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 dark:bg-sky-950/40 dark:hover:bg-sky-900/50 dark:text-sky-300 dark:border-sky-800 cursor-pointer transition-all"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                {tr('विवरण देखें', 'تفصیلات دیکھیں', 'View Details')}
+                              </button>
+                            )}
+                            {rec.status === 'verified' ? (
+                              <button
+                                onClick={() => {
+                                  try {
+                                    downloadDonationPaymentSlip(rec as Donation);
+                                  } catch (err) {
+                                    window.alert(err instanceof Error ? err.message : 'Could not open payment slip.');
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-all shadow-sm"
+                                style={{
+                                  background: 'linear-gradient(135deg, var(--mfct-gold) 0%, #d4af37 100%)',
+                                  color: 'var(--mfct-dark-green)',
+                                }}
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                {tr('पर्ची', 'پرچی', 'Slip')}
+                              </button>
+                            ) : !isAdminViewer ? (
+                              <span className="text-[10px] text-slate-400">—</span>
+                            ) : null}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1254,6 +1420,608 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
                     : tr('मासिक भुगतान सबमिट करें', 'ماہانہ ادائیگی جمع کریں', 'Submit Monthly Payment')}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Admin Member & Payment Details Modal */}
+      {detailsTarget && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-2xl overflow-hidden flex flex-col shadow-2xl my-8 max-h-[90vh]">
+            {/* Modal Header */}
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-950/60">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-sky-100 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                  <Eye className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="font-black text-slate-900 dark:text-white text-base truncate">
+                      {detailsTarget.memberType === 'secondary'
+                        ? detailsTarget.femaleMember?.name || detailsTarget.fallbackName
+                        : detailsTarget.user?.name || detailsTarget.fallbackName}
+                    </h3>
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        detailsTarget.memberType === 'secondary'
+                          ? 'bg-pink-50 text-pink-700 border-pink-200 dark:bg-pink-950/40 dark:text-pink-300 dark:border-pink-800'
+                          : 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800'
+                      }`}
+                    >
+                      {detailsTarget.memberType === 'secondary'
+                        ? tr('द्वितीयक सदस्य', 'سیکنڈری ممبر', 'Secondary Member')
+                        : tr('प्राथमिक सदस्य', 'پرائمری ممبر', 'Primary Member')}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                    {detailsTarget.memberType === 'secondary'
+                      ? `${tr('संबंध:', 'رشتہ:', 'Relation:')} ${detailsTarget.femaleMember?.relation || '—'}${
+                          detailsTarget.primaryUser?.name
+                            ? ` • ${tr('प्राथमिक:', 'پرائمری:', 'Primary:')} ${detailsTarget.primaryUser.name}`
+                            : ''
+                        }`
+                      : `ID: ${detailsTarget.user?.membershipId || detailsTarget.userId || '—'}`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailsTarget(null)}
+                className="cursor-pointer p-1.5 rounded-xl hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-500 transition-colors shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-6 space-y-5 overflow-y-auto text-xs">
+              {/* Member Profile & Details */}
+              {(() => {
+                const u = detailsTarget.user;
+                const f = detailsTarget.femaleMember;
+                const p = detailsTarget.primaryUser;
+                const isSec = detailsTarget.memberType === 'secondary';
+                const avatarSrc = isSec ? f?.photo_url : u?.avatar;
+                const displayName = (isSec ? f?.name : u?.name) || detailsTarget.fallbackName;
+                const statusVal = (isSec ? f?.status : u?.status) || '—';
+                const monthlyOpted = isSec
+                  ? isMonthlyOptedIn(f?.monthly_payment)
+                  : isMonthlyOptedIn(u?.monthly_payment ?? u?.monthlyPayment);
+                const autopayStatus = isSec
+                  ? f?.autopay_status
+                  : u?.autopay_status || u?.autopayStatus;
+
+                return (
+                  <div className="space-y-4">
+                    <div className="flex items-center gap-4 p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200/80 dark:border-slate-800">
+                      <img
+                        src={
+                          avatarSrc && !avatarSrc.startsWith('file://')
+                            ? avatarSrc
+                            : `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=random`
+                        }
+                        alt=""
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).src = `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=random`;
+                        }}
+                        className="w-14 h-14 rounded-2xl object-cover ring-2 ring-emerald-500/30 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="font-extrabold text-slate-900 dark:text-white text-sm">
+                            {displayName}
+                          </h4>
+                          {u?.isVerified && !isSec && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 text-[10px] font-bold">
+                              <ShieldCheck className="w-3 h-3" />
+                              {tr('सत्यापित', 'تصدیق شدہ', 'Verified')}
+                            </span>
+                          )}
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              statusVal === 'approved'
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                : statusVal === 'rejected' || statusVal === 'reject'
+                                  ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
+                                  : 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                            }`}
+                          >
+                            {statusVal}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 text-[10px]">
+                          <span
+                            className={`px-2 py-0.5 rounded font-bold ${
+                              monthlyOpted
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
+                          >
+                            {tr('मासिक प्लान:', 'ماہانہ پلان:', 'Monthly Plan:')}{' '}
+                            {monthlyOpted ? tr('सक्रिय', 'فعال', 'Active') : tr('नहीं', 'نہیں', 'No')}
+                          </span>
+                          {autopayStatus && (
+                            <span className="px-2 py-0.5 rounded font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300">
+                              Autopay: {autopayStatus}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Details Grid */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200/70 dark:border-slate-800">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1">
+                          {tr('फ़ोन नंबर', 'فون نمبر', 'Phone')}
+                        </span>
+                        <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200 font-mono">
+                          <Phone className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>{(isSec ? f?.phone : u?.phone) || '—'}</span>
+                        </div>
+                      </div>
+
+                      {isSec ? (
+                        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200/70 dark:border-slate-800">
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1">
+                            {tr('उम्र / जन्म तिथि', 'عمر / تاریخ پیدائش', 'Age / DOB')}
+                          </span>
+                          <p className="font-semibold text-slate-800 dark:text-slate-200">
+                            {f?.age ? `${f.age} yrs` : '—'}
+                            {f?.date_of_birth ? ` (${f.date_of_birth})` : ''}
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200/70 dark:border-slate-800">
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1">
+                            {tr('ईमेल', 'ای میل', 'Email')}
+                          </span>
+                          <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200 truncate">
+                            <Mail className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span className="truncate">{u?.email || '—'}</span>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200/70 dark:border-slate-800">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1">
+                          {isSec
+                            ? tr('प्राथमिक सदस्य', 'پرائمری ممبر', 'Primary Member')
+                            : tr('पिता का नाम', 'والد کا نام', "Father's Name")}
+                        </span>
+                        <p className="font-semibold text-slate-800 dark:text-slate-200">
+                          {isSec
+                            ? p
+                              ? `${p.name}${p.phone ? ` (${p.phone})` : ''}`
+                              : '—'
+                            : u?.fatherName || u?.father_name || '—'}
+                        </p>
+                      </div>
+
+                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200/70 dark:border-slate-800">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1">
+                          {tr('जिला / शहर व राज्य', 'ضلع / شہر اور ریاست', 'District / City & State')}
+                        </span>
+                        <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
+                          <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>
+                            {[
+                              isSec ? p?.district : u?.district,
+                              isSec ? p?.city : u?.city,
+                              isSec ? p?.state : u?.state,
+                            ]
+                              .filter(Boolean)
+                              .join(', ') || '—'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="sm:col-span-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200/70 dark:border-slate-800">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1">
+                          {tr('पूरा पता', 'مکمل پتہ', 'Full Address')}
+                        </span>
+                        <p className="font-semibold text-slate-800 dark:text-slate-200">
+                          {(isSec ? f?.address || p?.address : u?.address) || '—'}
+                          {!isSec && (u?.pincode || u?.pin_code)
+                            ? ` • PIN: ${u.pincode || u.pin_code}`
+                            : ''}
+                        </p>
+                        {!isSec && u && (u.houseNo || u.house_no || u.villageTown || u.village_town || u.postOffice || u.post_office || u.block || u.tehsil) && (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                            {[
+                              (u.houseNo || u.house_no) ? `${tr('मकान नं.', 'مکان نمبر', 'House No')}: ${u.houseNo || u.house_no}` : '',
+                              (u.villageTown || u.village_town) ? `${tr('गाँव/कस्बा', 'گاؤں/قصبہ', 'Village/Town')}: ${u.villageTown || u.village_town}` : '',
+                              (u.postOffice || u.post_office) ? `${tr('डाकघर', 'ڈاکخانہ', 'Post Office')}: ${u.postOffice || u.post_office}` : '',
+                              u.block ? `${tr('ब्लॉक', 'بلاک', 'Block')}: ${u.block}` : '',
+                              u.tehsil ? `${tr('तहसील', 'تحصیل', 'Tehsil')}: ${u.tehsil}` : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' • ')}
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Aadhaar Details Section */}
+                      {(() => {
+                        const aadhaarNum = isSec ? f?.aadhaar_number : undefined;
+                        const aadhaarFront = isSec ? f?.aadhaar_front_url : u?.aadhaarFrontUrl;
+                        const aadhaarBack = isSec ? f?.aadhaar_back_url : u?.aadhaarBackUrl;
+                        const extraDoc = !isSec ? u?.documentUrl : undefined;
+                        return (
+                          <div className="sm:col-span-2 p-3.5 rounded-2xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/40 space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[10px] font-extrabold text-amber-800 dark:text-amber-300 uppercase">
+                                {tr('आधार व दस्तावेज़ विवरण (Aadhaar & Documents)', 'آدھار اور دستاویزات کی تفصیلات', 'Aadhaar & Document Details')}
+                              </span>
+                              {aadhaarNum && (
+                                <span className="font-mono font-bold text-xs px-2.5 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 text-slate-800 dark:text-slate-100">
+                                  {tr('आधार नं.:', 'آدھار نمبر:', 'Aadhaar No:')} {aadhaarNum}
+                                </span>
+                              )}
+                            </div>
+
+                            {aadhaarFront || aadhaarBack || extraDoc ? (
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                {aadhaarFront && (
+                                  <a
+                                    href={aadhaarFront}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="block rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:opacity-90 transition-opacity"
+                                  >
+                                    <img src={aadhaarFront} alt="Aadhaar Front" className="w-full h-24 object-cover" />
+                                    <div className="px-2 py-1 text-[10px] font-bold text-center text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800">
+                                      {tr('आधार फ्रंट', 'آدھار فرنٹ', 'Aadhaar Front')}
+                                    </div>
+                                  </a>
+                                )}
+                                {aadhaarBack && (
+                                  <a
+                                    href={aadhaarBack}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="block rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:opacity-90 transition-opacity"
+                                  >
+                                    <img src={aadhaarBack} alt="Aadhaar Back" className="w-full h-24 object-cover" />
+                                    <div className="px-2 py-1 text-[10px] font-bold text-center text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800">
+                                      {tr('आधार बैक', 'آدھار بیک', 'Aadhaar Back')}
+                                    </div>
+                                  </a>
+                                )}
+                                {extraDoc && (
+                                  <a
+                                    href={extraDoc}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="block rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:opacity-90 transition-opacity"
+                                  >
+                                    <img src={extraDoc} alt="Document" className="w-full h-24 object-cover" />
+                                    <div className="px-2 py-1 text-[10px] font-bold text-center text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800">
+                                      {tr('दस्तावेज़', 'دستاویز', 'Document')}
+                                    </div>
+                                  </a>
+                                )}
+                              </div>
+                            ) : (
+                              <p className="text-[11px] text-slate-400 italic">
+                                {tr('कोई आधार फोटो अपलोड नहीं है', 'کوئی آدھار تصویر اپ لوڈ نہیں ہے', 'No Aadhaar photo uploaded')}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
+
+                      {/* Registration / Membership Payment & Community Info */}
+                      {(() => {
+                        const regFee = isSec ? f?.fee_amount : u?.membershipFee;
+                        const regMethod = isSec ? f?.payment_method : u?.paymentMethod;
+                        const regUtr = isSec ? f?.payment_utr : u?.paymentUtr;
+                        const regShot = isSec ? f?.payment_screenshot_url : u?.paymentScreenshotUrl;
+                        const rejReason = isSec ? f?.rejection_reason : (u?.rejection_reason || u?.rejectionReason);
+
+                        return (
+                          <div className="sm:col-span-2 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200/70 dark:border-slate-800 space-y-2">
+                            <span className="text-[10px] font-extrabold text-slate-500 dark:text-slate-400 uppercase block">
+                              {tr('पंजीकरण व अन्य विवरण', 'رجسٹریشن اور دیگر تفصیلات', 'Registration & Other Details')}
+                            </span>
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+                              {!isSec && u?.communityName && (
+                                <div>
+                                  <span className="text-slate-400 block text-[10px]">{tr('समुदाय', 'کمیونٹی', 'Community')}</span>
+                                  <span className="font-semibold text-slate-800 dark:text-slate-200">{u.communityName}</span>
+                                </div>
+                              )}
+                              {!isSec && u?.religion && (
+                                <div>
+                                  <span className="text-slate-400 block text-[10px]">{tr('धर्म', 'مذہب', 'Religion')}</span>
+                                  <span className="font-semibold text-slate-800 dark:text-slate-200">{u.religion}</span>
+                                </div>
+                              )}
+                              {!isSec && (u?.helpType || u?.help_type) && (
+                                <div>
+                                  <span className="text-slate-400 block text-[10px]">{tr('सहायता प्रकार', 'مدد کی قسم', 'Help Type')}</span>
+                                  <span className="font-semibold text-slate-800 dark:text-slate-200">{u.helpType || u.help_type}</span>
+                                </div>
+                              )}
+                              {regFee !== undefined && regFee !== null && (
+                                <div>
+                                  <span className="text-slate-400 block text-[10px]">{tr('पंजीकरण शुल्क', 'رجسٹریشن فیس', 'Registration Fee')}</span>
+                                  <span className="font-bold text-emerald-600 dark:text-emerald-400">₹{regFee}</span>
+                                </div>
+                              )}
+                              {regMethod && (
+                                <div>
+                                  <span className="text-slate-400 block text-[10px]">{tr('भुगतान माध्यम', 'ادائیگی کا طریقہ', 'Payment Method')}</span>
+                                  <span className="font-semibold text-slate-800 dark:text-slate-200">{regMethod}</span>
+                                </div>
+                              )}
+                              {regUtr && (
+                                <div>
+                                  <span className="text-slate-400 block text-[10px]">{tr('पंजीकरण UTR', 'رجسٹریشن UTR', 'Registration UTR')}</span>
+                                  <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{regUtr}</span>
+                                </div>
+                              )}
+                            </div>
+                            {regShot && (
+                              <a
+                                href={regShot}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-sky-600 dark:text-sky-400 hover:underline mt-1"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                {tr('पंजीकरण भुगतान स्क्रीनशॉट देखें', 'رجسٹریشن ادائیگی اسکرین شاٹ دیکھیں', 'View Registration Payment Screenshot')}
+                              </a>
+                            )}
+                            {rejReason && (
+                              <p className="text-[11px] text-rose-600 dark:text-rose-400 font-semibold">
+                                {tr('अस्वीकृति कारण:', 'مسترد کرنے کی وجہ:', 'Rejection Reason:')} {rejReason}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
+
+                      {!isSec && u && (
+                        <div className="sm:col-span-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200/70 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="text-[10px] font-bold text-slate-400 uppercase block">
+                              {tr('भूमिका व शामिल तिथि', 'کردار اور شمولیت کی تاریخ', 'Role & Join Date')}
+                            </span>
+                            <p className="font-semibold text-slate-800 dark:text-slate-200 mt-0.5">
+                              {u.role?.toUpperCase()}
+                              {u.districtRole || u.district_role
+                                ? ` (${u.districtRole || u.district_role})`
+                                : ''}
+                              {' • '}
+                              {u.joinDate
+                                ? new Date(u.joinDate).toLocaleDateString('en-IN', {
+                                    day: '2-digit',
+                                    month: 'short',
+                                    year: 'numeric',
+                                  })
+                                : '—'}
+                            </p>
+                          </div>
+                          {detailsLinkedFemales.length > 0 && (
+                            <span className="px-2.5 py-1 rounded-lg bg-pink-50 dark:bg-pink-950/40 text-pink-700 dark:text-pink-300 font-bold text-[11px] border border-pink-200 dark:border-pink-800">
+                              {tr('जुड़े महिला सदस्य:', 'منسلک خواتین اراکین:', 'Linked Female Members:')}{' '}
+                              {detailsLinkedFemales.map((fm) => fm.name).join(', ')}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Nominee & Bank Details */}
+                      {detailsNominees.length > 0 && (
+                        <div className="sm:col-span-2 p-3.5 rounded-2xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-800/40 space-y-2">
+                          <span className="text-[10px] font-extrabold text-emerald-800 dark:text-emerald-300 uppercase block">
+                            {tr('नॉमिनी विवरण (Nominee)', 'نامزد کی تفصیلات', 'Nominee Details')}
+                          </span>
+                          <div className="space-y-1.5">
+                            {detailsNominees.map((nom) => (
+                              <div key={nom.id} className="bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-emerald-100 dark:border-emerald-900 flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <p className="font-bold text-slate-900 dark:text-white">
+                                    {nom.nominee_name} ({nom.relation})
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 font-mono">
+                                    Ph: {nom.phone} • Share: {nom.share_percentage || 100}%
+                                  </p>
+                                </div>
+                                {nom.aadhaar_number && (
+                                  <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                                    Aadhaar: {nom.aadhaar_number}
+                                  </span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {detailsBankAccounts.length > 0 && (
+                        <div className="sm:col-span-2 p-3.5 rounded-2xl bg-teal-50/50 dark:bg-teal-950/20 border border-teal-200/60 dark:border-teal-800/40 space-y-2">
+                          <span className="text-[10px] font-extrabold text-teal-800 dark:text-teal-300 uppercase block">
+                            {tr('बैंक खाता विवरण (Bank Details)', 'بینک کی تفصیلات', 'Bank Account Details')}
+                          </span>
+                          <div className="space-y-1.5">
+                            {detailsBankAccounts.map((b) => (
+                              <div key={b.id} className="bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-teal-100 dark:border-teal-900 flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <p className="font-bold text-slate-900 dark:text-white uppercase">
+                                    {b.bank_name}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 font-mono">
+                                    A/C: {b.account_number} • IFSC: {b.ifsc_code}
+                                  </p>
+                                </div>
+                                <span className="font-bold text-[10px] px-2 py-0.5 rounded bg-teal-100 dark:bg-teal-950 text-teal-800 dark:text-teal-300">
+                                  {b.account_holder_name}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* All Monthly Payments Section */}
+              <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="font-black text-slate-900 dark:text-white text-sm flex items-center gap-2">
+                    <IndianRupee className="w-4 h-4 text-emerald-600" />
+                    {tr('सभी मासिक भुगतान', 'تمام ماہانہ ادائیگیاں', 'All Monthly Payments')}
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                      {detailsPayments.length}
+                    </span>
+                  </h4>
+                  {(() => {
+                    const verifiedList = detailsPayments.filter((p) => p.status === 'verified');
+                    const verifiedSum = verifiedList.reduce(
+                      (acc, p) => acc + Number(p.amountINR || 0),
+                      0
+                    );
+                    const pendingCount = detailsPayments.filter(
+                      (p) => p.status === 'pending_verification' || p.status === 'pending'
+                    ).length;
+                    return (
+                      <div className="flex items-center gap-2 text-[11px] font-bold">
+                        <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                          {tr('कुल सत्यापित:', 'کل تصدیق شدہ:', 'Verified Total:')} ₹
+                          {verifiedSum.toLocaleString('en-IN')} ({verifiedList.length})
+                        </span>
+                        {pendingCount > 0 && (
+                          <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                            {tr('लंबित:', 'زیر التواء:', 'Pending:')} {pendingCount}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {loadingDetailsRecords && detailsPayments.length === 0 ? (
+                  <div className="p-6 text-center text-slate-400">
+                    {tr('भुगतान लोड हो रहे हैं...', 'ادائیگیاں لوڈ ہو رہی ہیں...', 'Loading payments...')}
+                  </div>
+                ) : detailsPayments.length === 0 ? (
+                  <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200 dark:border-slate-800 text-center text-slate-500 dark:text-slate-400">
+                    {tr(
+                      'इस सदस्य का कोई मासिक भुगतान रिकॉर्ड नहीं मिला।',
+                      'اس رکن کا کوئی ماہانہ ادائیگی ریکارڈ نہیں ملا۔',
+                      'No monthly payment records found for this member.'
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {detailsPayments.map((p) => {
+                      const mLabel = p.billingMonth
+                        ? formatBillingMonthLabel(p.billingMonth, language)
+                        : '—';
+                      const dStr = p.date
+                        ? (() => {
+                            const d = new Date(p.date);
+                            return isNaN(d.getTime())
+                              ? p.date
+                              : d.toLocaleDateString('en-IN', {
+                                  day: '2-digit',
+                                  month: 'short',
+                                  year: 'numeric',
+                                });
+                          })()
+                        : '—';
+                      const isSecRow = p.memberType === 'secondary';
+                      return (
+                        <div
+                          key={p.id}
+                          className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                        >
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                                {mLabel}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  isSecRow
+                                    ? 'bg-pink-100 text-pink-700 dark:bg-pink-950/50 dark:text-pink-300'
+                                    : 'bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
+                                }`}
+                              >
+                                {isSecRow
+                                  ? `${tr('द्वितीयक', 'سیکنڈری', 'Secondary')}${p.femaleMemberName ? `: ${p.femaleMemberName}` : ''}`
+                                  : tr('प्राथमिक', 'پرائمری', 'Primary')}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  p.status === 'verified'
+                                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                    : p.status === 'pending_verification' || p.status === 'pending'
+                                      ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                                      : 'bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
+                                }`}
+                              >
+                                {p.status === 'verified'
+                                  ? tr('सत्यापित', 'تصدیق شدہ', 'Verified')
+                                  : p.status === 'pending_verification' || p.status === 'pending'
+                                    ? tr('लंबित', 'زیر التواء', 'Pending')
+                                    : tr('अस्वीकृत', 'مسترد', 'Rejected')}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                              {dStr} • {p.paymentMethod || 'UPI'} • UTR: {p.utrNumber || p.transactionId || '—'}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+                            <span className="font-extrabold font-mono text-sm text-emerald-600 dark:text-emerald-400">
+                              ₹{Number(p.amountINR || 0).toLocaleString('en-IN')}
+                            </span>
+                            {p.paymentScreenshotUrl && (
+                              <a
+                                href={p.paymentScreenshotUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-bold bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-300 dark:hover:bg-slate-700"
+                              >
+                                <Eye className="w-3 h-3" />
+                                {tr('रसीद', 'تصویر', 'Proof')}
+                              </a>
+                            )}
+                            {p.status === 'verified' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  try {
+                                    downloadDonationPaymentSlip(p as Donation);
+                                  } catch (err) {
+                                    window.alert(
+                                      err instanceof Error ? err.message : 'Could not open payment slip.'
+                                    );
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer shadow-sm"
+                                style={{
+                                  background: 'linear-gradient(135deg, var(--mfct-gold) 0%, #d4af37 100%)',
+                                  color: 'var(--mfct-dark-green)',
+                                }}
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                {tr('पर्ची', 'پرچی', 'Slip')}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}
