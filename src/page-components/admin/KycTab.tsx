@@ -1544,6 +1544,7 @@ const FemaleMemberCard: React.FC<{
   onApprove: (m: FemaleFamilyMember) => void;
   onOpenReject: (m: FemaleFamilyMember) => void;
   onPreviewImage: (img: { url: string; title: string }) => void;
+  onViewDetails: (m: FemaleFamilyMember) => void;
 }> = ({
   member: m,
   primaryUser,
@@ -1553,6 +1554,7 @@ const FemaleMemberCard: React.FC<{
   onApprove,
   onOpenReject,
   onPreviewImage,
+  onViewDetails,
 }) => {
   const { language } = useLanguage();
   const tr = (hi: string, ur: string, en: string) => {
@@ -1717,31 +1719,41 @@ const FemaleMemberCard: React.FC<{
       )}
 
       {/* Action Buttons */}
-      {canPerformKycAction && (
-        <div className="flex items-center justify-end gap-2.5 pt-3.5 mt-3.5 border-t border-slate-100 dark:border-slate-800">
-          {(!isApproved || isRejected) && (
-            <button
-              onClick={() => onApprove(m)}
-              disabled={isBusy}
-              className="px-4 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
-            >
-              <Check className="w-3.5 h-3.5" />
-              <span>{isBusy && processingAction === 'approve' ? tr('स्वीकृत हो रहा...', 'منظور ہو رہا...', 'Approving...') : tr('स्वीकृत करें', 'منظور کریں', 'Approve')}</span>
-            </button>
-          )}
+      <div className="flex items-center justify-end gap-2.5 pt-3.5 mt-3.5 border-t border-slate-100 dark:border-slate-800 flex-wrap">
+        <button
+          onClick={() => onViewDetails(m)}
+          className="px-4 py-2 rounded-xl text-xs font-extrabold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 transition-all cursor-pointer"
+        >
+          <Eye className="w-3.5 h-3.5" />
+          <span>{tr('विवरण देखें', 'تفصیلات دیکھیں', 'View Details')}</span>
+        </button>
 
-          {(!isRejected || isApproved) && (
-            <button
-              onClick={() => onOpenReject(m)}
-              disabled={isBusy}
-              className="px-4 py-2 rounded-xl text-xs font-extrabold bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800/80 flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
-            >
-              <X className="w-3.5 h-3.5" />
-              <span>{tr('अस्वीकृत करें', 'مسترد کریں', 'Reject')}</span>
-            </button>
-          )}
-        </div>
-      )}
+        {canPerformKycAction && (
+          <>
+            {(!isApproved || isRejected) && (
+              <button
+                onClick={() => onApprove(m)}
+                disabled={isBusy}
+                className="px-4 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>{isBusy && processingAction === 'approve' ? tr('स्वीकृत हो रहा...', 'منظور ہو رہا...', 'Approving...') : tr('स्वीकृत करें', 'منظور کریں', 'Approve')}</span>
+              </button>
+            )}
+
+            {(!isRejected || isApproved) && (
+              <button
+                onClick={() => onOpenReject(m)}
+                disabled={isBusy}
+                className="px-4 py-2 rounded-xl text-xs font-extrabold bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800/80 flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>{tr('अस्वीकृत करें', 'مسترد کریں', 'Reject')}</span>
+              </button>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 };
@@ -1756,6 +1768,7 @@ const FemaleMemberTableRow: React.FC<{
   onApprove: (m: FemaleFamilyMember) => void;
   onOpenReject: (m: FemaleFamilyMember) => void;
   onPreviewImage: (img: { url: string; title: string }) => void;
+  onViewDetails: (m: FemaleFamilyMember) => void;
 }> = ({
   member: m,
   primaryUser,
@@ -1765,6 +1778,7 @@ const FemaleMemberTableRow: React.FC<{
   onApprove,
   onOpenReject,
   onPreviewImage,
+  onViewDetails,
 }) => {
   const { language } = useLanguage();
   const tr = (hi: string, ur: string, en: string) => {
@@ -1898,35 +1912,44 @@ const FemaleMemberTableRow: React.FC<{
 
       {/* 6. Actions */}
       <td className="px-4 py-3.5 text-right whitespace-nowrap">
-        {canPerformKycAction ? (
-          <div className="inline-flex items-center gap-1.5">
-            {(!isApproved || isRejected) && (
-              <button
-                onClick={() => onApprove(m)}
-                disabled={isBusy}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                title={tr('स्वीकृत करें', 'منظور کریں', 'Approve')}
-              >
-                <Check className="w-3.5 h-3.5" />
-                <span>{tr('स्वीकृत', 'منظور', 'Approve')}</span>
-              </button>
-            )}
+        <div className="inline-flex items-center gap-1.5">
+          <button
+            onClick={() => onViewDetails(m)}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-extrabold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1 cursor-pointer"
+            title={tr('विवरण देखें', 'تفصیلات دیکھیں', 'View Details')}
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>{tr('विवरण', 'تفصیل', 'View')}</span>
+          </button>
 
-            {(!isRejected || isApproved) && (
-              <button
-                onClick={() => onOpenReject(m)}
-                disabled={isBusy}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-extrabold bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-900 border border-rose-200 dark:border-rose-800 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                title={tr('अस्वीकृत करें', 'مسترد کریں', 'Reject')}
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>{tr('अस्वीकृत', 'مسترد', 'Reject')}</span>
-              </button>
-            )}
-          </div>
-        ) : (
-          <span className="text-xs text-slate-400 italic">{tr('केवल दृश्य', 'صرف دیکھیں', 'View Only')}</span>
-        )}
+          {canPerformKycAction && (
+            <>
+              {(!isApproved || isRejected) && (
+                <button
+                  onClick={() => onApprove(m)}
+                  disabled={isBusy}
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  title={tr('स्वीकृत करें', 'منظور کریں', 'Approve')}
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>{tr('स्वीकृत', 'منظور', 'Approve')}</span>
+                </button>
+              )}
+
+              {(!isRejected || isApproved) && (
+                <button
+                  onClick={() => onOpenReject(m)}
+                  disabled={isBusy}
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-extrabold bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-900 border border-rose-200 dark:border-rose-800 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  title={tr('अस्वीकृत करें', 'مسترد کریں', 'Reject')}
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>{tr('अस्वीकृत', 'مسترد', 'Reject')}</span>
+                </button>
+              )}
+            </>
+          )}
+        </div>
       </td>
     </tr>
   );
@@ -2067,6 +2090,261 @@ const FemaleMemberRejectModal: React.FC<{
   );
 };
 
+// ─── Subcomponent: Female Member Full Details Modal ───────────────────────────
+const FemaleMemberDetailModal: React.FC<{
+  member: FemaleFamilyMember;
+  primaryUser?: User;
+  canPerformKycAction: boolean;
+  processingId: string | null;
+  processingAction: 'approve' | 'reject' | null;
+  onClose: () => void;
+  onApprove: (m: FemaleFamilyMember) => void;
+  onOpenReject: (m: FemaleFamilyMember) => void;
+  onPreviewImage: (img: { url: string; title: string }) => void;
+}> = ({
+  member: m,
+  primaryUser,
+  canPerformKycAction,
+  processingId,
+  processingAction,
+  onClose,
+  onApprove,
+  onOpenReject,
+  onPreviewImage,
+}) => {
+  const { language } = useLanguage();
+  const tr = (hi: string, ur: string, en: string) => {
+    if (language === 'hi') return hi;
+    if (language === 'ur') return ur;
+    return en;
+  };
+
+  const isApproved = m.status === 'approved';
+  const isRejected = m.status === 'rejected';
+  const isBusy = processingId === m.id;
+  const monthlyOpted = m.monthly_payment === 'yes' || m.monthly_payment === true || m.monthly_payment === 'true';
+
+  return (
+    <div
+      className="fixed inset-0 bg-slate-950/75 z-[100] flex items-center justify-center p-4 backdrop-blur-sm animate-fade-in"
+      onClick={onClose}
+    >
+      <div
+        className="bg-white dark:bg-slate-900 rounded-3xl max-w-2xl w-full max-h-[90vh] border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col animate-scale-up"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="p-5 sm:p-6 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-pink-50/60 dark:bg-pink-950/20">
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-pink-500 to-rose-600 text-white flex items-center justify-center font-bold text-lg shadow-sm overflow-hidden shrink-0">
+              {m.photo_url ? (
+                <img src={m.photo_url} alt={m.name} className="w-full h-full object-cover" />
+              ) : (
+                <Heart className="w-6 h-6 fill-white/80" />
+              )}
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">{m.name}</h3>
+                <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-pink-100 dark:bg-pink-950/70 text-pink-700 dark:text-pink-300 border border-pink-200 dark:border-pink-800/50">
+                  {m.relation}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                {tr('महिला परिवार सदस्य KYC विवरण', 'خاتون خاندانی رکن KYC تفصیلات', 'Female Family Member KYC Details')}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-2 rounded-full hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="p-5 sm:p-6 overflow-y-auto space-y-5">
+          {/* Status + Monthly Badge */}
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            {isApproved ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                <span>{tr('सत्यापित / स्वीकृत', 'تصدیق شدہ', 'VERIFIED')}</span>
+              </span>
+            ) : isRejected ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                <XCircle className="w-3.5 h-3.5 text-rose-600" />
+                <span>{tr('अस्वीकृत', 'مسترد شدہ', 'REJECTED')}</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                <Clock className="w-3.5 h-3.5 text-amber-600" />
+                <span>{tr('लंबित सत्यापन', 'زیر التواء', 'PENDING')}</span>
+              </span>
+            )}
+
+            <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${monthlyOpted ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'}`}>
+              {tr('मासिक शुल्क:', 'ماہانہ فیس:', 'Monthly Fee:')} {monthlyOpted ? `₹${m.monthly_payment_amount || 50}/mo` : tr('निष्क्रिय', 'غیر فعال', 'Not Opted')}
+            </span>
+          </div>
+
+          {m.rejection_reason && (
+            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs text-rose-800 dark:text-rose-300 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-bold">{tr('अस्वीकृति कारण:', 'مسترد کرنے کی وجہ:', 'Rejection Reason:')} </span>
+                <span>{m.rejection_reason}</span>
+              </div>
+            </div>
+          )}
+
+          {/* Primary Member Card */}
+          {primaryUser && (
+            <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+              <span className="text-[10px] uppercase font-extrabold tracking-wider text-slate-400 block mb-1.5">
+                {tr('मुख्य सदस्य (Primary Member)', 'بنیادی رکن (Primary Member)', 'Linked Primary Member')}
+              </span>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <p className="font-extrabold text-slate-900 dark:text-white">{primaryUser.name}</p>
+                  <p className="text-slate-500 dark:text-slate-400 font-mono">
+                    {primaryUser.membershipId || primaryUser.id} • {primaryUser.phone}
+                  </p>
+                </div>
+                {primaryUser.district && (
+                  <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-300">
+                    {primaryUser.district}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Personal & Payment Details Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">{tr('फ़ोन नंबर', 'فون نمبر', 'Phone Number')}</span>
+              <p className="font-bold text-slate-900 dark:text-white mt-0.5">{m.phone || '—'}</p>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">{tr('आधार संख्या', 'آدھار نمبر', 'Aadhaar Number')}</span>
+              <p className="font-bold font-mono text-slate-900 dark:text-white mt-0.5">{m.aadhaar_number || '—'}</p>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">{tr('आयु / जन्म तिथि', 'عمر / تاریخ پیدائش', 'Age / Date of Birth')}</span>
+              <p className="font-bold text-slate-900 dark:text-white mt-0.5">
+                {m.age ? `${m.age} ${tr('वर्ष', 'سال', 'Yrs')}` : '—'}{m.date_of_birth ? ` (${m.date_of_birth})` : ''}
+              </p>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">{tr('पंजीकरण शुल्क एवं UTR', 'فیس اور UTR', 'Enrollment Fee & UTR')}</span>
+              <p className="font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                ₹{m.fee_amount || 50} ({m.payment_method || 'UPI'}) {m.payment_utr ? `• ${m.payment_utr}` : ''}
+              </p>
+            </div>
+            {m.address && (
+              <div className="sm:col-span-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">{tr('पता', 'پتہ', 'Address')}</span>
+                <p className="font-semibold text-slate-900 dark:text-white mt-0.5">{m.address}</p>
+              </div>
+            )}
+          </div>
+
+          {/* Documents / Photos */}
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              {tr('दस्तावेज़ एवं भुगतान रसीद', 'دستاویزات اور ادائیگی کی رسید', 'Documents & Payment Proof')}
+            </h4>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {m.payment_screenshot_url && (
+                <button
+                  type="button"
+                  onClick={() => onPreviewImage({ url: m.payment_screenshot_url!, title: `${m.name} - Payment Screenshot` })}
+                  className="group relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 aspect-[4/3] cursor-pointer"
+                >
+                  <img src={m.payment_screenshot_url} alt="Payment Receipt" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                  <span className="absolute bottom-0 inset-x-0 bg-black/65 text-white text-[10px] font-bold py-1 px-2 text-center">
+                    {tr('भुगतान रसीद', 'ادائیگی رسید', 'Payment Receipt')}
+                  </span>
+                </button>
+              )}
+              {m.aadhaar_front_url && (
+                <button
+                  type="button"
+                  onClick={() => onPreviewImage({ url: m.aadhaar_front_url!, title: `${m.name} - Aadhaar Front` })}
+                  className="group relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 aspect-[4/3] cursor-pointer"
+                >
+                  <img src={m.aadhaar_front_url} alt="Aadhaar Front" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                  <span className="absolute bottom-0 inset-x-0 bg-black/65 text-white text-[10px] font-bold py-1 px-2 text-center">
+                    {tr('आधार फ्रंट', 'آدھار فرنٹ', 'Aadhaar Front')}
+                  </span>
+                </button>
+              )}
+              {m.aadhaar_back_url && (
+                <button
+                  type="button"
+                  onClick={() => onPreviewImage({ url: m.aadhaar_back_url!, title: `${m.name} - Aadhaar Back` })}
+                  className="group relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 aspect-[4/3] cursor-pointer"
+                >
+                  <img src={m.aadhaar_back_url} alt="Aadhaar Back" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                  <span className="absolute bottom-0 inset-x-0 bg-black/65 text-white text-[10px] font-bold py-1 px-2 text-center">
+                    {tr('आधार बैक', 'آدھار بیک', 'Aadhaar Back')}
+                  </span>
+                </button>
+              )}
+              {!m.payment_screenshot_url && !m.aadhaar_front_url && !m.aadhaar_back_url && (
+                <p className="text-xs text-slate-400 italic sm:col-span-3">
+                  {tr('कोई दस्तावेज़ अपलोड नहीं है।', 'کوئی دستاویز اپ لوڈ نہیں ہے۔', 'No documents uploaded.')}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Footer Actions */}
+        <div className="p-4 sm:p-5 bg-slate-50 dark:bg-slate-800/50 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2.5 flex-wrap">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+          >
+            {tr('बंद करें', 'بند کریں', 'Close')}
+          </button>
+
+          {canPerformKycAction && (
+            <>
+              {(!isRejected || isApproved) && (
+                <button
+                  type="button"
+                  onClick={() => onOpenReject(m)}
+                  disabled={isBusy}
+                  className="px-4 py-2 rounded-xl text-xs font-extrabold bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 border border-rose-200 dark:border-rose-800 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>{tr('अस्वीकृत करें', 'مسترد کریں', 'Reject')}</span>
+                </button>
+              )}
+
+              {(!isApproved || isRejected) && (
+                <button
+                  type="button"
+                  onClick={() => onApprove(m)}
+                  disabled={isBusy}
+                  className="px-4 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>{isBusy && processingAction === 'approve' ? tr('स्वीकृत हो रहा...', 'منظور ہو رہا...', 'Approving...') : tr('स्वीकृत करें', 'منظور کریں', 'Approve')}</span>
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
 // ─── 5. Main Component: Executive KYC Tab Dashboard ────────────────────────────
 export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({ activeUser, currentRole }) => {
   const { language } = useLanguage();
@@ -2190,6 +2468,7 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({ activeUs
   const [femaleProcessingId, setFemaleProcessingId] = useState<string | null>(null);
   const [femaleProcessingAction, setFemaleProcessingAction] = useState<'approve' | 'reject' | null>(null);
   const [rejectFemaleMember, setRejectFemaleMember] = useState<FemaleFamilyMember | null>(null);
+  const [selectedFemaleMember, setSelectedFemaleMember] = useState<FemaleFamilyMember | null>(null);
 
   // Reset page to 1 whenever filters, search, or page size changes
   useEffect(() => {
@@ -2553,6 +2832,9 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({ activeUs
       setFemaleMembers((prev) =>
         prev.map((m) => (m.id === member.id ? { ...m, status: 'approved', rejection_reason: '' } : m))
       );
+      if (selectedFemaleMember?.id === member.id) {
+        setSelectedFemaleMember((prev) => (prev ? { ...prev, status: 'approved', rejection_reason: '' } : null));
+      }
     } catch (err) {
       console.error('Failed to approve female family member:', err);
     } finally {
@@ -2575,6 +2857,9 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({ activeUs
       setFemaleMembers((prev) =>
         prev.map((m) => (m.id === member.id ? { ...m, status: 'rejected', rejection_reason: reason } : m))
       );
+      if (selectedFemaleMember?.id === member.id) {
+        setSelectedFemaleMember((prev) => (prev ? { ...prev, status: 'rejected', rejection_reason: reason } : null));
+      }
       setRejectFemaleMember(null);
     } catch (err) {
       console.error('Failed to reject female family member:', err);
@@ -3039,6 +3324,7 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({ activeUs
                         onApprove={handleApproveFemaleMember}
                         onOpenReject={handleOpenRejectFemaleMember}
                         onPreviewImage={setPreviewImage}
+                        onViewDetails={setSelectedFemaleMember}
                       />
                     ))}
                   </tbody>
@@ -3070,6 +3356,7 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({ activeUs
                     onApprove={handleApproveFemaleMember}
                     onOpenReject={handleOpenRejectFemaleMember}
                     onPreviewImage={setPreviewImage}
+                    onViewDetails={setSelectedFemaleMember}
                   />
                 ))}
               </div>
@@ -3121,6 +3408,21 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({ activeUs
           processingId={femaleProcessingId}
           onClose={() => setRejectFemaleMember(null)}
           onConfirm={handleConfirmRejectFemaleMember}
+        />
+      )}
+
+      {/* Female Member Full Details Modal */}
+      {selectedFemaleMember && (
+        <FemaleMemberDetailModal
+          member={selectedFemaleMember}
+          primaryUser={usersMap.get(selectedFemaleMember.user_id)}
+          canPerformKycAction={canPerformKycAction}
+          processingId={femaleProcessingId}
+          processingAction={femaleProcessingAction}
+          onClose={() => setSelectedFemaleMember(null)}
+          onApprove={handleApproveFemaleMember}
+          onOpenReject={handleOpenRejectFemaleMember}
+          onPreviewImage={setPreviewImage}
         />
       )}
 
