@@ -357,44 +357,44 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
     });
   }, [records, memberFilter, searchQuery]);
 
-  const totalAmount = useMemo(
-    () => records.reduce((sum, r) => sum + Number(r.amountINR || 0), 0),
-    [records]
-  );
-  const primaryTotal = useMemo(
-    () =>
-      records
-        .filter((r) => r.memberType === 'primary')
-        .reduce((sum, r) => sum + Number(r.amountINR || 0), 0),
-    [records]
-  );
-  const secondaryTotal = useMemo(
-    () =>
-      records
-        .filter((r) => r.memberType === 'secondary')
-        .reduce((sum, r) => sum + Number(r.amountINR || 0), 0),
-    [records]
-  );
-  const verifiedCount = useMemo(
-    () => records.filter((r) => r.status === 'verified').length,
-    [records]
-  );
-
-  const primaryCount = useMemo(
-    () => records.filter((r) => r.memberType === 'primary').length,
-    [records]
-  );
-  const secondaryCount = useMemo(
-    () => records.filter((r) => r.memberType === 'secondary').length,
-    [records]
-  );
-
   const adminBaseRecords = useMemo(() => {
     if (!isAdminViewer) return records;
     const m = selectedAdminMonth.trim();
     if (!m) return records;
     return records.filter((rec) => getDonationBillingMonth(rec as Donation) === m);
   }, [isAdminViewer, records, selectedAdminMonth]);
+
+  const totalAmount = useMemo(
+    () => adminBaseRecords.reduce((sum, r) => sum + Number(r.amountINR || 0), 0),
+    [adminBaseRecords]
+  );
+  const primaryTotal = useMemo(
+    () =>
+      adminBaseRecords
+        .filter((r) => r.memberType === 'primary')
+        .reduce((sum, r) => sum + Number(r.amountINR || 0), 0),
+    [adminBaseRecords]
+  );
+  const secondaryTotal = useMemo(
+    () =>
+      adminBaseRecords
+        .filter((r) => r.memberType === 'secondary')
+        .reduce((sum, r) => sum + Number(r.amountINR || 0), 0),
+    [adminBaseRecords]
+  );
+  const verifiedCount = useMemo(
+    () => adminBaseRecords.filter((r) => r.status === 'verified').length,
+    [adminBaseRecords]
+  );
+
+  const primaryCount = useMemo(
+    () => adminBaseRecords.filter((r) => r.memberType === 'primary').length,
+    [adminBaseRecords]
+  );
+  const secondaryCount = useMemo(
+    () => adminBaseRecords.filter((r) => r.memberType === 'secondary').length,
+    [adminBaseRecords]
+  );
 
   const adminFilteredRecords = useMemo(() => {
     if (!isAdminViewer) return filteredRecords;
@@ -794,7 +794,7 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
             ₹{totalAmount.toLocaleString('en-IN')}
           </p>
           <p className="text-[11px] text-slate-400 mt-0.5">
-            {records.length} {tr('रिकॉर्ड', 'ریکارڈ', 'records')}
+            {adminBaseRecords.length} {tr('रिकॉर्ड', 'ریکارڈ', 'records')}
           </p>
         </div>
 
