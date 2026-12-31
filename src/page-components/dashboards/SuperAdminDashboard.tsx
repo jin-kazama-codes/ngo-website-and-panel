@@ -1,12 +1,16 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { Community, User, Campaign } from '../../types';
-import { Shield, CheckCircle2, TrendingUp, Activity, FileText, MapPin, Filter } from 'lucide-react';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, CartesianGrid, Legend } from 'recharts';
+import { Community, User, Campaign, Donation, FemaleFamilyMember } from '../../types';
+import { Shield, CheckCircle2, TrendingUp, Activity, FileText, MapPin, Filter, Calendar, Clock, Heart } from 'lucide-react';
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, CartesianGrid } from 'recharts';
 import { getCommunities } from '../../services/communityService';
 import { getCampaigns } from '../../services/campaignService';
 import { getUsers } from '../../services/userService';
+import { getDonations } from '../../services/donationService';
+import { getMonthlyPayments, MonthlyPaymentRecord } from '../../services/monthlyPaymentService';
+import { getFemaleFamilyMembers } from '../../services/memberService';
+import { getBillingMonthKey, getDonationBillingMonth, isMonthlyOptedIn } from '../../lib/monthlyPaymentUtils';
 import { useLanguage } from '../../context/LanguageContext';
 import { translateUserRole } from '../../lib/translateEntity';
 
@@ -19,6 +23,9 @@ export const SuperAdminDashboard: React.FC<DashboardProps> = ({ activeUser }) =>
   const [communities, setCommunities] = useState<Community[]>([]);
   const [campaignsList, setCampaignsList] = useState<Campaign[]>([]);
   const [users, setUsers] = useState<User[]>([]);
+  const [donationsList, setDonationsList] = useState<Donation[]>([]);
+  const [monthlyPaymentsList, setMonthlyPaymentsList] = useState<MonthlyPaymentRecord[]>([]);
+  const [femaleMembersList, setFemaleMembersList] = useState<FemaleFamilyMember[]>([]);
   const [loading, setLoading] = useState(true);
 
   // District role detection
@@ -50,14 +57,20 @@ export const SuperAdminDashboard: React.FC<DashboardProps> = ({ activeUser }) =>
 
   useEffect(() => {
     Promise.all([
-      getCommunities(),
-      getCampaigns(),
-      getUsers()
+      getCommunities().catch(() => []),
+      getCampaigns().catch(() => []),
+      getUsers().catch(() => []),
+      getDonations(undefined, undefined, 500).catch(() => []),
+      getMonthlyPayments({ limit: 500 }).catch(() => []),
+      getFemaleFamilyMembers().catch(() => []),
     ])
-      .then(([comms, campaigns, userList]) => {
+      .then(([comms, campaigns, userList, dons, monthlies, females]) => {
         setCommunities(comms);
         setCampaignsList(campaigns);
         setUsers(userList);
+        setDonationsList(dons);
+        setMonthlyPaymentsList(monthlies);
+        setFemaleMembersList(females);
       })
       .catch(console.error)
       .finally(() => setLoading(false));
@@ -67,14 +80,36 @@ export const SuperAdminDashboard: React.FC<DashboardProps> = ({ activeUser }) =>
   const effectiveDistrict = isDistrictRoleUser ? userDistrict : selectedDistrict;
 
   // Filter dataset based on effective district
-  const { filteredCommunities, filteredUsers, filteredCampaigns, totalRaised } = useMemo(() => {
+  const {
+    filteredCommunities,
+    filteredUsers,
+    filteredCampaigns,
+    filteredDonations,
+    filteredMonthly,
+    filteredFemales,
+    totalRaised,
+    donationsRaised,
+    monthlyRaised,
+  } = useMemo(() => {
     if (!effectiveDistrict) {
-      const raised = communities.reduce((sum, c) => sum + (c.totalRaisedINR || 0), 0);
+      const commsRaised = communities.reduce((sum, c) => sum + (c.totalRaisedINR || 0), 0);
+      const donRaised = donationsList
+        .filter((d) => d.status === 'verified')
+        .reduce((sum, d) => sum + Number(d.amountINR || 0), 0);
+      const monRaised = monthlyPaymentsList
+        .filter((m) => m.status === 'verified')
+        .reduce((sum, m) => sum + Number(m.amountINR || 0), 0);
+      const raised = Math.max(commsRaised, donRaised + monRaised);
       return {
         filteredCommunities: communities,
         filteredUsers: users,
         filteredCampaigns: campaignsList,
+        filteredDonations: donationsList,
+        filteredMonthly: monthlyPaymentsList,
+        filteredFemales: femaleMembersList,
         totalRaised: raised,
+        donationsRaised: donRaised,
+        monthlyRaised: monRaised,
       };
     }
 
@@ -83,7 +118,6 @@ export const SuperAdminDashboard: React.FC<DashboardProps> = ({ activeUser }) =>
     const comms = communities.filter((c) => {
       const city = (c.city || '').toLowerCase();
       const name = (c.name || '').toLowerCase();
-      const state = (c.state || '').toLowerCase();
       return (
         city.includes(target) ||
         target.includes(city) ||
@@ -107,6 +141,8 @@ export const SuperAdminDashboard: React.FC<DashboardProps> = ({ activeUser }) =>
       );
     });
 
+    const userIdsSet = new Set(usrs.map((u) => u.id));
+
     const camps = campaignsList.filter((c) => {
       const cCity = (c.city || '').toLowerCase();
       const cComm = (c.communityName || '').toLowerCase();
@@ -117,17 +153,82 @@ export const SuperAdminDashboard: React.FC<DashboardProps> = ({ activeUser }) =>
       );
     });
 
-    const raised =
+    const dons = donationsList.filter((d) => {
+      const dDist = (d.district || '').toLowerCase();
+      const dComm = (d.communityName || '').toLowerCase();
+      return (
+        (dDist && (dDist.includes(target) || target.includes(dDist))) ||
+        (dComm && (dComm.includes(target) || target.includes(dComm))) ||
+        (d.donorId && userIdsSet.has(d.donorId))
+      );
+    });
+
+    const mons = monthlyPaymentsList.filter((m) => {
+      const mDist = (m.district || '').toLowerCase();
+      const mComm = (m.communityName || '').toLowerCase();
+      const uid = m.userId || m.donorId || '';
+      return (
+        (mDist && (mDist.includes(target) || target.includes(mDist))) ||
+        (mComm && (mComm.includes(target) || target.includes(mComm))) ||
+        (uid && userIdsSet.has(uid))
+      );
+    });
+
+    const fems = femaleMembersList.filter((f) => userIdsSet.has(f.user_id));
+
+    const donRaised = dons
+      .filter((d) => d.status === 'verified')
+      .reduce((sum, d) => sum + Number(d.amountINR || 0), 0);
+    const monRaised = mons
+      .filter((m) => m.status === 'verified')
+      .reduce((sum, m) => sum + Number(m.amountINR || 0), 0);
+
+    const commsRaised =
       comms.reduce((sum, c) => sum + (c.totalRaisedINR || 0), 0) ||
       camps.reduce((sum, c) => sum + (c.raisedINR || 0), 0);
+    const raised = Math.max(commsRaised, donRaised + monRaised);
 
     return {
       filteredCommunities: comms,
       filteredUsers: usrs,
       filteredCampaigns: camps,
+      filteredDonations: dons,
+      filteredMonthly: mons,
+      filteredFemales: fems,
       totalRaised: raised,
+      donationsRaised: donRaised,
+      monthlyRaised: monRaised,
     };
-  }, [communities, users, campaignsList, effectiveDistrict, activeUser.communityId]);
+  }, [communities, users, campaignsList, donationsList, monthlyPaymentsList, femaleMembersList, effectiveDistrict, activeUser.communityId]);
+
+  const currentMonthKey = getBillingMonthKey();
+  const currentMonthMonthly = useMemo(() => {
+    const thisMonth = filteredMonthly.filter(
+      (m) => m.status !== 'rejected' && getDonationBillingMonth(m as Donation) === currentMonthKey
+    );
+    const verifiedAmt = thisMonth
+      .filter((m) => m.status === 'verified')
+      .reduce((sum, m) => sum + Number(m.amountINR || 0), 0);
+    const optedInUsers = filteredUsers.filter(
+      (u) => u.status !== 'rejected' && isMonthlyOptedIn(u.monthly_payment ?? u.monthlyPayment)
+    ).length;
+    const optedInFemales = filteredFemales.filter(
+      (f) => f.status !== 'rejected' && isMonthlyOptedIn(f.monthly_payment)
+    ).length;
+    const paidCount = thisMonth.filter((m) => m.status === 'verified').length;
+    return {
+      verifiedAmt,
+      paidCount,
+      optedInTotal: optedInUsers + optedInFemales,
+    };
+  }, [filteredMonthly, filteredUsers, filteredFemales, currentMonthKey]);
+
+  const pendingCounts = useMemo(() => {
+    const kyc = filteredUsers.filter((u) => !u.isVerified && u.status !== 'approved' && u.status !== 'rejected').length;
+    const utr = filteredDonations.filter((d) => d.status === 'pending_verification' || (d.status as string) === 'pending').length;
+    const monthly = filteredMonthly.filter((m) => m.status === 'pending_verification' || (m.status as string) === 'pending').length;
+    return { kyc, utr, monthly, total: kyc + utr + monthly };
+  }, [filteredUsers, filteredDonations, filteredMonthly]);
 
   const totalMembers = filteredUsers.length;
   const totalCampaign = filteredCampaigns.length;
@@ -143,7 +244,7 @@ export const SuperAdminDashboard: React.FC<DashboardProps> = ({ activeUser }) =>
       }));
   }, [filteredCommunities, communities]);
 
-  // Dynamic Category Distribution
+  // Dynamic Category Distribution (Real verified donations + monthly fees, fallback to campaigns)
   const categoryData = useMemo(() => {
     const colorMap: Record<string, string> = {
       Medical: '#059669',
@@ -155,29 +256,62 @@ export const SuperAdminDashboard: React.FC<DashboardProps> = ({ activeUser }) =>
       Zakat: '#16a34a',
       General: '#4f46e5',
       'Emergency Relief': '#e11d48',
+      'Monthly Fees': '#10b981',
     };
 
+    const counts: Record<string, number> = {};
+    filteredDonations
+      .filter((d) => d.status === 'verified')
+      .forEach((d) => {
+        const cat = d.category || 'General';
+        counts[cat] = (counts[cat] || 0) + Number(d.amountINR || 0);
+      });
+
+    if (monthlyRaised > 0) {
+      counts['Monthly Fees'] = (counts['Monthly Fees'] || 0) + monthlyRaised;
+    }
+
+    const realEntries = Object.entries(counts).filter(([, val]) => val > 0);
+    if (realEntries.length > 0) {
+      const totalVal = realEntries.reduce((s, [, v]) => s + v, 0);
+      return realEntries
+        .sort((a, b) => b[1] - a[1])
+        .map(([name, value]) => ({
+          name:
+            name === 'Monthly Fees'
+              ? (language === 'hi' ? 'मासिक शुल्क' : language === 'ur' ? 'ماہانہ فیس' : 'Monthly Fees')
+              : t(`cat.${name.toLowerCase().replace(/\s+/g, '')}`, name),
+          value,
+          pct: totalVal > 0 ? Math.round((value / totalVal) * 100) : 0,
+          color: colorMap[name] || '#10b981',
+        }));
+    }
+
     if (filteredCampaigns.length > 0) {
-      const counts: Record<string, number> = {};
+      const campCounts: Record<string, number> = {};
       filteredCampaigns.forEach((c) => {
         const cat = c.category || 'General';
-        counts[cat] = (counts[cat] || 0) + (c.raisedINR || 1);
+        campCounts[cat] = (campCounts[cat] || 0) + (c.raisedINR || 1);
       });
-      const entries = Object.entries(counts).map(([name, value]) => ({
-        name: t(`cat.${name.toLowerCase().replace(/\s+/g, '')}`, name),
-        value,
-        color: colorMap[name] || '#10b981',
-      }));
-      if (entries.length > 0) return entries;
+      const entries = Object.entries(campCounts);
+      const totalVal = entries.reduce((s, [, v]) => s + v, 0);
+      if (entries.length > 0) {
+        return entries.map(([name, value]) => ({
+          name: t(`cat.${name.toLowerCase().replace(/\s+/g, '')}`, name),
+          value,
+          pct: totalVal > 0 ? Math.round((value / totalVal) * 100) : 0,
+          color: colorMap[name] || '#10b981',
+        }));
+      }
     }
 
     return [
-      { name: t('cat.medical', 'Medical'), value: 45, color: '#059669' },
-      { name: t('cat.education', 'Education'), value: 25, color: '#2563eb' },
-      { name: t('cat.food', 'Food Relief'), value: 18, color: '#d97706' },
-      { name: t('cat.marriage', 'Marriage'), value: 12, color: '#9333ea' },
+      { name: t('cat.medical', 'Medical'), value: 45, pct: 45, color: '#059669' },
+      { name: t('cat.education', 'Education'), value: 25, pct: 25, color: '#2563eb' },
+      { name: t('cat.food', 'Food Relief'), value: 18, pct: 18, color: '#d97706' },
+      { name: t('cat.marriage', 'Marriage'), value: 12, pct: 12, color: '#9333ea' },
     ];
-  }, [filteredCampaigns, t]);
+  }, [filteredDonations, monthlyRaised, filteredCampaigns, t, language]);
 
   if (loading) {
     return (
@@ -324,7 +458,11 @@ export const SuperAdminDashboard: React.FC<DashboardProps> = ({ activeUser }) =>
             ₹{totalRaised.toLocaleString('en-IN')}
           </p>
           <span className="text-[11px] font-semibold mt-1 block truncate text-amber-600 dark:text-amber-400">
-            {t('card.raised', 'Total Raised')}
+            {language === 'hi'
+              ? `दान ₹${donationsRaised.toLocaleString('en-IN')} • मासिक ₹${monthlyRaised.toLocaleString('en-IN')}`
+              : language === 'ur'
+                ? `عطیہ ₹${donationsRaised.toLocaleString('en-IN')} • ماہانہ ₹${monthlyRaised.toLocaleString('en-IN')}`
+                : `Donations ₹${donationsRaised.toLocaleString('en-IN')} • Monthly ₹${monthlyRaised.toLocaleString('en-IN')}`}
           </span>
         </div>
 
@@ -365,6 +503,78 @@ export const SuperAdminDashboard: React.FC<DashboardProps> = ({ activeUser }) =>
         </div>
       </div>
 
+      {/* Operational & Monthly Summary Row */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <span className="text-[10px] font-bold uppercase tracking-wider block truncate text-slate-500 dark:text-slate-400">
+              {language === 'hi' ? 'इस माह मासिक शुल्क' : language === 'ur' ? 'اس ماہ کی ماہانہ فیس' : 'This Month Fee'}
+            </span>
+            <p className="text-xl font-black text-emerald-600 dark:text-emerald-400 mt-0.5">
+              ₹{currentMonthMonthly.verifiedAmt.toLocaleString('en-IN')}
+            </p>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              {currentMonthMonthly.paidCount} / {currentMonthMonthly.optedInTotal} {language === 'hi' ? 'भुगतान पूर्ण' : language === 'ur' ? 'ادائیگی مکمل' : 'paid'}
+            </span>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 flex items-center justify-center shrink-0">
+            <Calendar className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+          </div>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <span className="text-[10px] font-bold uppercase tracking-wider block truncate text-slate-500 dark:text-slate-400">
+              {language === 'hi' ? 'लंबित सत्यापन' : language === 'ur' ? 'زیر التواء تصدیق' : 'Pending Approvals'}
+            </span>
+            <p className="text-xl font-black text-amber-600 dark:text-amber-400 mt-0.5">
+              {pendingCounts.total}
+            </p>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate block">
+              KYC {pendingCounts.kyc} • UTR {pendingCounts.utr} • {language === 'hi' ? 'मासिक' : 'Monthly'} {pendingCounts.monthly}
+            </span>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/40 flex items-center justify-center shrink-0">
+            <Clock className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+          </div>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <span className="text-[10px] font-bold uppercase tracking-wider block truncate text-slate-500 dark:text-slate-400">
+              {language === 'hi' ? 'महिला परिवार सदस्य' : language === 'ur' ? 'خواتین خاندانی ارکان' : 'Female Family Members'}
+            </span>
+            <p className="text-xl font-black text-pink-600 dark:text-pink-400 mt-0.5">
+              {filteredFemales.length}
+            </p>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              {filteredFemales.filter((f) => isMonthlyOptedIn(f.monthly_payment)).length}{' '}
+              {language === 'hi' ? 'मासिक सक्रिय' : language === 'ur' ? 'ماہانہ فعال' : 'monthly opted-in'}
+            </span>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-pink-50 dark:bg-pink-950/40 flex items-center justify-center shrink-0">
+            <Heart className="w-5 h-5 text-pink-600 dark:text-pink-400" />
+          </div>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <span className="text-[10px] font-bold uppercase tracking-wider block truncate text-slate-500 dark:text-slate-400">
+              {language === 'hi' ? 'सत्यापित दान' : language === 'ur' ? 'تصدیق شدہ عطیات' : 'Verified Donations'}
+            </span>
+            <p className="text-xl font-black text-blue-600 dark:text-blue-400 mt-0.5">
+              {filteredDonations.filter((d) => d.status === 'verified').length}
+            </p>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              ₹{donationsRaised.toLocaleString('en-IN')}
+            </span>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/40 flex items-center justify-center shrink-0">
+            <TrendingUp className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+          </div>
+        </div>
+      </div>
+
       {/* Charts Row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pb-8">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-sm transition-colors">
@@ -396,34 +606,61 @@ export const SuperAdminDashboard: React.FC<DashboardProps> = ({ activeUser }) =>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-sm transition-colors">
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-6">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-4">
             {effectiveDistrict
               ? `${effectiveDistrict} ${t('admin.categoryDistribution', 'Category Donation Distribution (%)')}`
               : t('admin.categoryDistribution', 'Category Donation Distribution (%)')}
           </h3>
-          <div className="h-64 flex flex-col items-center justify-center">
+          <div className="h-56 flex flex-col items-center justify-center">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
                   data={categoryData}
                   cx="50%"
-                  cy="45%"
-                  innerRadius={50}
-                  outerRadius={80}
-                  paddingAngle={5}
+                  cy="50%"
+                  innerRadius={46}
+                  outerRadius={76}
+                  paddingAngle={4}
                   dataKey="value"
                   stroke="none"
+                  labelLine={false}
+                  label={({ percent }) => {
+                    const p = Math.round((percent || 0) * 100);
+                    return p >= 4 ? `${p}%` : '';
+                  }}
                 >
                   {categoryData.map((entry, index) => (
                     <Cell key={`cell-${index}`} fill={entry.color} />
                   ))}
                 </Pie>
                 <Tooltip
+                  formatter={(value: any) => [`₹${Number(value || 0).toLocaleString('en-IN')}`, 'Amount']}
                   contentStyle={{ backgroundColor: 'rgb(15 23 42)', borderColor: 'rgb(30 41 59)', color: '#fff', borderRadius: '8px', fontSize: '12px' }}
                 />
-                <Legend iconType="circle" wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }} />
               </PieChart>
             </ResponsiveContainer>
+          </div>
+          {/* Always-visible breakdown (no hover needed) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-3 border-t border-slate-100 dark:border-slate-800 mt-2">
+            {categoryData.map((entry, idx) => (
+              <div
+                key={idx}
+                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: entry.color }}
+                  />
+                  <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                    {entry.name}
+                  </span>
+                </div>
+                <span className="font-mono font-extrabold text-slate-900 dark:text-white shrink-0">
+                  {entry.pct}%{donationsRaised + monthlyRaised > 0 ? ` • ₹${entry.value.toLocaleString('en-IN')}` : ''}
+                </span>
+              </div>
+            ))}
           </div>
         </div>
       </div>

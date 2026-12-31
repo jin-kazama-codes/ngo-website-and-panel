@@ -189,7 +189,6 @@ export async function POST(request: Request) {
           : `Monthly Fee - Primary (${donorName})`),
       community_name: body.communityName || body.community_name || 'Mohammad Faeem Charitable Trust (MFCT)',
       district: body.district || null,
-      category: body.category || 'General',
       status: body.status || 'pending_verification',
       date: body.date || now.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
       created_at: nowIso,

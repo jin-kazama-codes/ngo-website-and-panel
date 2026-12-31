@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { User, Donation, FemaleFamilyMember } from '../types';
 import { getDonations } from '../services/donationService';
+import { getMonthlyPayments } from '../services/monthlyPaymentService';
 import { getFemaleFamilyMembers } from '../services/memberService';
 import { useLanguage } from '../context/LanguageContext';
 import {
@@ -51,11 +52,13 @@ export const MonthlyPaymentStatusCard: React.FC<MonthlyPaymentStatusCardProps> =
       return;
     }
     try {
-      const [donList, famList] = await Promise.all([
+      const [donList, monthlyList, famList] = await Promise.all([
         getDonations(user.id, undefined, 200).catch(() => []),
+        getMonthlyPayments({ userId: user.id, limit: 200 }).catch(() => []),
         getFemaleFamilyMembers(user.id).catch(() => []),
       ]);
-      setDonations(donList || []);
+      const seen = new Set((monthlyList || []).map((m) => m.id));
+      setDonations([...(monthlyList || []), ...(donList || []).filter((d) => !seen.has(d.id))]);
       setFemaleMembers(famList || []);
     } catch (err) {
       console.warn('Error loading monthly payment status:', err);

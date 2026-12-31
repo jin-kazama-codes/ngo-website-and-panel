@@ -59,7 +59,7 @@ export function mapMonthlyPaymentRow(row: Record<string, unknown>): MonthlyPayme
         (memberType === 'secondary' ? 'Monthly Fee - Secondary Member' : 'Monthly Fee - Primary Member')) as string,
     communityName: (row.communityName || row.community_name || 'Mohammad Faeem Charitable Trust (MFCT)') as string,
     amountINR: Number(row.amountINR ?? row.amount_inr ?? 0),
-    category: (row.category as DonationCategory) || 'General',
+    category: (row.category as DonationCategory) || undefined,
     isOutsideCommunity: false,
     paymentMethod: ((row.paymentMethod || row.payment_method) as Donation['paymentMethod']) || 'UPI',
     payment_method: ((row.payment_method || row.paymentMethod) as string) || 'UPI',
