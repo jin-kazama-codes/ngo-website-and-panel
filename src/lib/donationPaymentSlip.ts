@@ -1,5 +1,6 @@
 import { Donation } from '../types';
 import { MFCT_LOGO_BASE64 } from './mfctLogoBase64';
+import { formatBillingMonthLabel, isMonthlyFeeRecord } from './monthlyPaymentUtils';
 
 function escapeHtml(value: string): string {
   return (value ?? '').toString().replace(/[&<>"']/g, (character) => {
@@ -84,11 +85,17 @@ export function downloadDonationPaymentSlip(donation: Donation): void {
   const amount = `₹${Number(donation.amountINR).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
   const dateStr = formatSlipDate(donation.date);
 
+  const isMonthly = isMonthlyFeeRecord(donation);
+  const billingMonth = (donation.billingMonth || donation.billing_month || '').trim();
+  const billingMonthLabel = billingMonth ? formatBillingMonthLabel(billingMonth, 'en') : '';
+
   const details: [string, string][] = [
     ['Donation Recipient', 'Mohammad Faeem Charitable Trust (MFCT)'],
     ['Donor Name', toTitleCase(donation.donorName || 'N/A')],
     ['Campaign / Cause', campaignTitle],
-    ['Donation Category', category],
+    ...(isMonthly
+      ? (billingMonthLabel ? [['Billing Month', billingMonthLabel] as [string, string]] : [])
+      : [['Donation Category', category] as [string, string]]),
     ['Community', communityName],
     ['Donated Amount', amount],
     ['Date', dateStr],

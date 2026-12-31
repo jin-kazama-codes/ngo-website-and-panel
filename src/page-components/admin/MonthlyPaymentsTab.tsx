@@ -27,9 +27,16 @@ import {
   Mail,
   MapPin,
   ShieldCheck,
+  XCircle,
+  AlertTriangle,
 } from 'lucide-react';
 import { DarkListSkeleton } from '../../components/Skeletons';
-import { createMonthlyPayment, getMonthlyPayments, MonthlyPaymentRecord } from '../../services/monthlyPaymentService';
+import {
+  createMonthlyPayment,
+  getMonthlyPayments,
+  MonthlyPaymentRecord,
+  updateMonthlyPaymentStatus,
+} from '../../services/monthlyPaymentService';
 import { getAccountDetails } from '../../services/adminService';
 import { getFemaleFamilyMembers, getMemberBankDetails, getMemberNominees } from '../../services/memberService';
 import { getUsers } from '../../services/userService';
@@ -45,6 +52,7 @@ import {
   PRIMARY_MONTHLY_FEE_INR,
   formatBillingMonthLabel,
   getBillingMonthKey,
+  getDonationBillingMonth,
   isMonthlyOptedIn,
   parseMonthlyBreakdown,
 } from '../../lib/monthlyPaymentUtils';
@@ -77,7 +85,7 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
   const [records, setRecords] = useState<MonthlyPaymentRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [memberFilter, setMemberFilter] = useState<MemberFilter>('all');
-  const [adminStatusFilter, setAdminStatusFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
+  const [adminStatusFilter, setAdminStatusFilter] = useState<'all' | 'paid' | 'pending' | 'unpaid'>('all');
   const [selectedAdminMonth, setSelectedAdminMonth] = useState(() => getBillingMonthKey());
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [allFemaleMembers, setAllFemaleMembers] = useState<FemaleFamilyMember[]>([]);
@@ -116,6 +124,13 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
   const [detailsNominees, setDetailsNominees] = useState<MemberNominee[]>([]);
   const [detailsBankAccounts, setDetailsBankAccounts] = useState<MemberBankDetails[]>([]);
   const [loadingDetailsRecords, setLoadingDetailsRecords] = useState(false);
+
+  // Admin Verify / Reject / Screenshot Preview state
+  const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+  const [verifyTarget, setVerifyTarget] = useState<MonthlyPaymentRecord | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<MonthlyPaymentRecord | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [previewScreenshotUrl, setPreviewScreenshotUrl] = useState<string | null>(null);
 
   const loadMonthlyPayments = useCallback(async () => {
     try {
@@ -374,19 +389,17 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
     [records]
   );
 
-  const monthRecordsAll = useMemo(() => {
+  const adminBaseRecords = useMemo(() => {
+    if (!isAdminViewer) return records;
     const m = selectedAdminMonth.trim();
-    return records.filter((rec) => {
-      if (rec.status === 'rejected') return false;
-      if (!m) return true;
-      const direct = rec.billingMonth || rec.billing_month || '';
-      return direct === m;
-    });
-  }, [records, selectedAdminMonth]);
+    if (!m) return records;
+    return records.filter((rec) => getDonationBillingMonth(rec as Donation) === m);
+  }, [isAdminViewer, records, selectedAdminMonth]);
 
-  const monthPaidRecords = useMemo(() => {
+  const adminFilteredRecords = useMemo(() => {
+    if (!isAdminViewer) return filteredRecords;
     const q = searchQuery.trim().toLowerCase();
-    return monthRecordsAll.filter((rec) => {
+    return adminBaseRecords.filter((rec) => {
       if (memberFilter === 'primary' && rec.memberType === 'secondary') return false;
       if (memberFilter === 'secondary' && rec.memberType === 'primary') return false;
       if (!q) return true;
@@ -394,26 +407,60 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
         (rec.donorName || '').toLowerCase().includes(q) ||
         (rec.femaleMemberName || '').toLowerCase().includes(q) ||
         (rec.utrNumber || '').toLowerCase().includes(q) ||
-        (rec.receiptNumber || '').toLowerCase().includes(q)
+        (rec.receiptNumber || '').toLowerCase().includes(q) ||
+        (rec.billingMonth || '').toLowerCase().includes(q) ||
+        (rec.campaignTitle || '').toLowerCase().includes(q)
       );
     });
-  }, [monthRecordsAll, memberFilter, searchQuery]);
+  }, [isAdminViewer, filteredRecords, adminBaseRecords, memberFilter, searchQuery]);
 
-  const unpaidMembers = useMemo(() => {
+  const monthRecordsAll = useMemo(() => {
+    const m = selectedAdminMonth.trim();
+    return records.filter((rec) => {
+      if (rec.status === 'rejected') return false;
+      if (!m) return true;
+      return getDonationBillingMonth(rec as Donation) === m;
+    });
+  }, [records, selectedAdminMonth]);
+
+  const monthVerifiedRecordsAll = useMemo(
+    () => monthRecordsAll.filter((rec) => rec.status === 'verified'),
+    [monthRecordsAll]
+  );
+
+  const monthPaidRecords = useMemo(() => {
+    return adminFilteredRecords.filter((rec) => rec.status === 'verified');
+  }, [adminFilteredRecords]);
+
+  const allUnpaidMembers = useMemo(() => {
     if (!isAdminViewer) return [];
     const q = searchQuery.trim().toLowerCase();
-    const paidPrimaryIds = new Set(
-      monthRecordsAll
-        .filter((r) => r.memberType !== 'secondary')
-        .map((r) => r.userId || r.donorId || '')
-        .filter(Boolean)
-    );
-    const paidFemaleIds = new Set(
-      monthRecordsAll
-        .filter((r) => r.memberType === 'secondary')
-        .map((r) => r.femaleMemberId || r.female_member_id || '')
-        .filter(Boolean)
-    );
+    const paidPrimaryIds = new Set<string>();
+    const paidFemaleIds = new Set<string>();
+
+    for (const r of monthRecordsAll) {
+      const breakdown = parseMonthlyBreakdown(r.monthlyBreakdown ?? r.monthly_breakdown);
+      if (breakdown && breakdown.length > 0) {
+        for (const b of breakdown) {
+          if (b.targetType === 'primary' && (r.userId || r.donorId)) {
+            paidPrimaryIds.add(r.userId || r.donorId || '');
+          } else if (b.targetType === 'female' && b.targetId) {
+            paidFemaleIds.add(b.targetId);
+          }
+        }
+        continue;
+      }
+      if (r.memberType === 'secondary') {
+        const fIds = (r.femaleMemberId || r.female_member_id || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        for (const fid of fIds) paidFemaleIds.add(fid);
+      } else {
+        const uid = r.userId || r.donorId || '';
+        if (uid) paidPrimaryIds.add(uid);
+      }
+    }
 
     const list: {
       id: string;
@@ -426,52 +473,112 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
       amount: number;
     }[] = [];
 
-    if (memberFilter !== 'secondary') {
-      for (const u of allUsers) {
-        if (u.status === 'rejected' || !isMonthlyOptedIn(u.monthly_payment ?? u.monthlyPayment)) continue;
-        if (!paidPrimaryIds.has(u.id)) {
-          const item = {
-            id: `u_${u.id}`,
-            rawId: u.id,
-            name: u.name || 'Member',
-            memberType: 'primary' as const,
-            subtitle: u.district || u.city || tr('प्राथमिक सदस्य', 'پرائمری ممبر', 'Primary Member'),
-            phone: u.phone || '',
-            amount: PRIMARY_MONTHLY_FEE_INR,
-          };
-          if (!q || item.name.toLowerCase().includes(q) || item.phone.includes(q) || item.subtitle.toLowerCase().includes(q)) {
-            list.push(item);
-          }
+    for (const u of allUsers) {
+      if (u.status === 'rejected' || !isMonthlyOptedIn(u.monthly_payment ?? u.monthlyPayment)) continue;
+      if (!paidPrimaryIds.has(u.id)) {
+        const item = {
+          id: `u_${u.id}`,
+          rawId: u.id,
+          name: u.name || 'Member',
+          memberType: 'primary' as const,
+          subtitle: u.district || u.city || tr('प्राथमिक सदस्य', 'پرائمری ممبر', 'Primary Member'),
+          phone: u.phone || '',
+          amount: PRIMARY_MONTHLY_FEE_INR,
+        };
+        if (!q || item.name.toLowerCase().includes(q) || item.phone.includes(q) || item.subtitle.toLowerCase().includes(q)) {
+          list.push(item);
         }
       }
     }
 
-    if (memberFilter !== 'primary') {
-      for (const f of allFemaleMembers) {
-        if (f.status === 'rejected' || !isMonthlyOptedIn(f.monthly_payment)) continue;
-        if (!paidFemaleIds.has(f.id)) {
-          const item = {
-            id: `f_${f.id}`,
-            rawId: f.id,
-            primaryUserId: f.user_id,
-            name: f.name || 'Female Member',
-            memberType: 'secondary' as const,
-            subtitle: f.relation || tr('महिला सदस्य', 'خاتون رکن', 'Female Member'),
-            phone: f.phone || '',
-            amount: FEMALE_MONTHLY_FEE_INR,
-          };
-          if (!q || item.name.toLowerCase().includes(q) || item.phone.includes(q) || item.subtitle.toLowerCase().includes(q)) {
-            list.push(item);
-          }
+    for (const f of allFemaleMembers) {
+      if (f.status === 'rejected' || !isMonthlyOptedIn(f.monthly_payment)) continue;
+      if (!paidFemaleIds.has(f.id)) {
+        const item = {
+          id: `f_${f.id}`,
+          rawId: f.id,
+          primaryUserId: f.user_id,
+          name: f.name || 'Female Member',
+          memberType: 'secondary' as const,
+          subtitle: f.relation || tr('महिला सदस्य', 'خاتون رکن', 'Female Member'),
+          phone: f.phone || '',
+          amount: FEMALE_MONTHLY_FEE_INR,
+        };
+        if (!q || item.name.toLowerCase().includes(q) || item.phone.includes(q) || item.subtitle.toLowerCase().includes(q)) {
+          list.push(item);
         }
       }
     }
 
     return list;
-  }, [isAdminViewer, monthRecordsAll, memberFilter, searchQuery, allUsers, allFemaleMembers, tr]);
+  }, [isAdminViewer, monthRecordsAll, searchQuery, allUsers, allFemaleMembers, tr]);
+
+  const unpaidMembers = useMemo(() => {
+    if (memberFilter === 'primary') return allUnpaidMembers.filter((m) => m.memberType === 'primary');
+    if (memberFilter === 'secondary') return allUnpaidMembers.filter((m) => m.memberType === 'secondary');
+    return allUnpaidMembers;
+  }, [allUnpaidMembers, memberFilter]);
+
+  const pendingRecordsAll = useMemo(
+    () =>
+      adminBaseRecords.filter(
+        (r) => r.status === 'pending_verification' || (r.status as string) === 'pending'
+      ),
+    [adminBaseRecords]
+  );
+
+  const pendingRecords = useMemo(
+    () =>
+      adminFilteredRecords.filter(
+        (r) => r.status === 'pending_verification' || (r.status as string) === 'pending'
+      ),
+    [adminFilteredRecords]
+  );
+
+  const memberTabCounts = useMemo(() => {
+    if (isAdminViewer && adminStatusFilter === 'unpaid') {
+      return {
+        all: allUnpaidMembers.length,
+        primary: allUnpaidMembers.filter((m) => m.memberType === 'primary').length,
+        secondary: allUnpaidMembers.filter((m) => m.memberType === 'secondary').length,
+      };
+    }
+    if (isAdminViewer && adminStatusFilter === 'paid') {
+      return {
+        all: monthVerifiedRecordsAll.length,
+        primary: monthVerifiedRecordsAll.filter((r) => r.memberType !== 'secondary').length,
+        secondary: monthVerifiedRecordsAll.filter((r) => r.memberType === 'secondary').length,
+      };
+    }
+    if (isAdminViewer && adminStatusFilter === 'pending') {
+      return {
+        all: pendingRecordsAll.length,
+        primary: pendingRecordsAll.filter((r) => r.memberType !== 'secondary').length,
+        secondary: pendingRecordsAll.filter((r) => r.memberType === 'secondary').length,
+      };
+    }
+    if (isAdminViewer) {
+      return {
+        all: adminBaseRecords.length,
+        primary: adminBaseRecords.filter((r) => r.memberType !== 'secondary').length,
+        secondary: adminBaseRecords.filter((r) => r.memberType === 'secondary').length,
+      };
+    }
+    return {
+      all: records.length,
+      primary: primaryCount,
+      secondary: secondaryCount,
+    };
+  }, [isAdminViewer, adminStatusFilter, allUnpaidMembers, monthVerifiedRecordsAll, pendingRecordsAll, adminBaseRecords, records.length, primaryCount, secondaryCount]);
 
   const activeRecordsSource =
-    isAdminViewer && adminStatusFilter === 'paid' ? monthPaidRecords : filteredRecords;
+    isAdminViewer && adminStatusFilter === 'paid'
+      ? monthPaidRecords
+      : isAdminViewer && adminStatusFilter === 'pending'
+        ? pendingRecords
+        : isAdminViewer
+          ? adminFilteredRecords
+          : filteredRecords;
   const activeTotalCount =
     isAdminViewer && adminStatusFilter === 'unpaid'
       ? unpaidMembers.length
@@ -486,6 +593,46 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
     () => unpaidMembers.slice((safePage - 1) * pageSize, safePage * pageSize),
     [unpaidMembers, safePage, pageSize]
   );
+
+  const handleVerifyPayment = (rec: MonthlyPaymentRecord) => {
+    if (!isAdminViewer || actionLoadingId) return;
+    setVerifyTarget(rec);
+  };
+
+  const handleConfirmVerify = async () => {
+    if (!isAdminViewer || !verifyTarget || actionLoadingId) return;
+    try {
+      setActionLoadingId(verifyTarget.id);
+      await updateMonthlyPaymentStatus(verifyTarget.id, 'verified');
+      setVerifyTarget(null);
+      window.dispatchEvent(new Event('mfct:donations-updated'));
+      await loadMonthlyPayments();
+    } catch (err: any) {
+      window.alert(err?.message || 'Failed to verify payment.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const handleConfirmReject = async () => {
+    if (!isAdminViewer || !rejectTarget || actionLoadingId) return;
+    try {
+      setActionLoadingId(rejectTarget.id);
+      await updateMonthlyPaymentStatus(
+        rejectTarget.id,
+        'rejected',
+        rejectReason.trim() || undefined
+      );
+      setRejectTarget(null);
+      setRejectReason('');
+      window.dispatchEvent(new Event('mfct:donations-updated'));
+      await loadMonthlyPayments();
+    } catch (err: any) {
+      window.alert(err?.message || 'Failed to reject payment.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
 
   const openMemberDetails = useCallback(
     async (opts: {
@@ -697,8 +844,9 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             {(
               [
-                { id: 'all', label: tr('सभी रिकॉर्ड', 'تمام ریکارڈ', 'All Records'), count: records.length },
+                { id: 'all', label: tr('सभी रिकॉर्ड', 'تمام ریکارڈ', 'All Records'), count: adminFilteredRecords.length },
                 { id: 'paid', label: tr('भुगतान किया (Paid)', 'ادائیگی کی (Paid)', 'Paid'), count: monthPaidRecords.length },
+                { id: 'pending', label: tr('लंबित (Pending)', 'زیر التواء (Pending)', 'Pending'), count: pendingRecords.length },
                 { id: 'unpaid', label: tr('भुगतान बाकी (Unpaid)', 'ادائیگی باقی (Unpaid)', 'Unpaid'), count: unpaidMembers.length },
               ] as const
             ).map((tab) => {
@@ -706,9 +854,11 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
               const activeCls =
                 tab.id === 'paid'
                   ? 'bg-emerald-600 text-white border-emerald-600'
-                  : tab.id === 'unpaid'
-                    ? 'bg-rose-600 text-white border-rose-600'
-                    : 'bg-slate-800 text-white border-slate-800 dark:bg-emerald-700 dark:border-emerald-700';
+                  : tab.id === 'pending'
+                    ? 'bg-amber-600 text-white border-amber-600'
+                    : tab.id === 'unpaid'
+                      ? 'bg-rose-600 text-white border-rose-600'
+                      : 'bg-slate-800 text-white border-slate-800 dark:bg-emerald-700 dark:border-emerald-700';
               return (
                 <button
                   key={tab.id}
@@ -732,19 +882,30 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
             })}
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
-              {tr('माह:', 'مہینہ:', 'Month:')}
-            </span>
-            <input
-              type="month"
-              value={selectedAdminMonth}
-              onChange={(e) => {
-                setSelectedAdminMonth(e.target.value);
-                setPage(1);
-              }}
-              className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-emerald-600"
-            />
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-200">
+              <span className="text-emerald-600 dark:text-emerald-400">
+                {monthPaidRecords.length} {tr('भुगतान पूर्ण', 'ادائیگی مکمل', 'Paid')}
+              </span>
+              <span className="text-slate-400">•</span>
+              <span className="text-rose-600 dark:text-rose-400">
+                {unpaidMembers.length} {tr('बाकी', 'باقی', 'Remaining')}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                {tr('माह:', 'مہینہ:', 'Month:')}
+              </span>
+              <input
+                type="month"
+                value={selectedAdminMonth}
+                onChange={(e) => {
+                  setSelectedAdminMonth(e.target.value);
+                  setPage(1);
+                }}
+                className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-emerald-600"
+              />
+            </div>
           </div>
         </div>
       )}
@@ -754,9 +915,9 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           {(
             [
-              { id: 'all', label: tr('सभी', 'تمام', 'All'), count: records.length, icon: Users },
-              { id: 'primary', label: tr('प्राथमिक सदस्य', 'پرائمری ممبر', 'Primary Member'), count: primaryCount, icon: UserIcon },
-              { id: 'secondary', label: tr('द्वितीयक सदस्य', 'سیکنڈری ممبر', 'Secondary Member'), count: secondaryCount, icon: Heart },
+              { id: 'all', label: tr('सभी', 'تمام', 'All'), count: memberTabCounts.all, icon: Users },
+              { id: 'primary', label: tr('प्राथमिक सदस्य', 'پرائمری ممبر', 'Primary Member'), count: memberTabCounts.primary, icon: UserIcon },
+              { id: 'secondary', label: tr('द्वितीयक सदस्य', 'سیکنڈری ممبر', 'Secondary Member'), count: memberTabCounts.secondary, icon: Heart },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -992,10 +1153,17 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
                               {tr('लंबित', 'زیر التواء', 'Pending')}
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
-                              <AlertCircle className="w-3 h-3" />
-                              {tr('अस्वीकृत', 'مسترد', 'Rejected')}
-                            </span>
+                            <div>
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                                <AlertCircle className="w-3 h-3" />
+                                {tr('अस्वीकृत', 'مسترد', 'Rejected')}
+                              </span>
+                              {rec.rejection_reason && (
+                                <p className="text-[10px] text-rose-600 dark:text-rose-400 mt-0.5 max-w-[140px] truncate" title={rec.rejection_reason}>
+                                  {rec.rejection_reason}
+                                </p>
+                              )}
+                            </div>
                           )}
                         </td>
 
@@ -1015,6 +1183,42 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
 
                         <td className="px-3 py-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-1.5">
+                            {isAdminViewer && rec.paymentScreenshotUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewScreenshotUrl(rec.paymentScreenshotUrl || null)}
+                                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700 cursor-pointer transition-all"
+                                title={tr('स्क्रीनशॉट देखें', 'اسکرین شاٹ دیکھیں', 'View Proof')}
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                {tr('रसीद', 'تصویر', 'Proof')}
+                              </button>
+                            )}
+                            {isAdminViewer && (rec.status === 'pending_verification' || (rec.status as string) === 'pending') && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={actionLoadingId === rec.id}
+                                  onClick={() => handleVerifyPayment(rec)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer transition-all disabled:opacity-50"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  {tr('सत्यापित करें', 'تصدیق کریں', 'Verify')}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={actionLoadingId === rec.id}
+                                  onClick={() => {
+                                    setRejectTarget(rec);
+                                    setRejectReason('');
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer transition-all disabled:opacity-50"
+                                >
+                                  <XCircle className="w-3.5 h-3.5" />
+                                  {tr('अस्वीकार', 'مسترد', 'Reject')}
+                                </button>
+                              </>
+                            )}
                             {isAdminViewer && (
                               <button
                                 type="button"
@@ -1314,28 +1518,48 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
                 <>
                   {/* NGO Account Details */}
                   {accountDetails && (
-                    <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-4 space-y-2">
-                      {payMethod === 'UPI' ? (
-                        <div className="flex flex-col items-center gap-2">
-                          {accountDetails.qr_code_url && (
+                    payMethod === 'UPI' ? (
+                      <div
+                        className="p-6 text-white rounded-3xl text-center space-y-4 shadow-xl"
+                        style={{
+                          background: 'linear-gradient(135deg, var(--mfct-dark-green) 0%, #0d2017 100%)',
+                          border: '1px solid rgba(200,168,75,0.3)',
+                        }}
+                      >
+                        <div className="rounded-3xl overflow-hidden shadow-2xl border-4 border-white w-[200px] sm:w-[230px] aspect-square bg-white mx-auto relative flex items-center justify-center">
+                          {accountDetails.qr_code_url ? (
                             <img
                               src={accountDetails.qr_code_url}
-                              alt="UPI QR"
-                              className="w-36 h-36 object-contain rounded-xl bg-white p-1"
+                              alt="QR Code"
+                              className="w-full h-full object-cover scale-[1.46] pointer-events-none select-none"
+                              style={{ objectPosition: 'center 50%' }}
                             />
-                          )}
-                          {accountDetails.upi_id && (
-                            <button
-                              type="button"
-                              onClick={() => handleCopy(accountDetails.upi_id || '', 'upi')}
-                              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer"
-                            >
-                              <span>UPI: {accountDetails.upi_id}</span>
-                              {copiedKey === 'upi' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-slate-400" />}
-                            </button>
+                          ) : (
+                            <p className="text-center text-xs font-medium text-slate-600 px-3">
+                              {tr('QR कोड उपलब्ध नहीं है', 'QR کوڈ دستیاب نہیں ہے', 'QR code is not available')}
+                            </p>
                           )}
                         </div>
-                      ) : (
+                        {accountDetails.upi_id && accountDetails.upi_id.trim().toUpperCase() !== 'N/A' && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(accountDetails.upi_id || '', 'upi')}
+                            className="inline-flex items-center gap-2 px-4 py-1.5 rounded-xl bg-white/10 border border-white/20 text-xs font-bold text-amber-200 cursor-pointer hover:bg-white/15"
+                          >
+                            <span className="font-mono">UPI: {accountDetails.upi_id}</span>
+                            {copiedKey === 'upi' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-amber-200" />}
+                          </button>
+                        )}
+                        <p className="text-[11px]" style={{ color: 'rgba(255,255,255,0.75)' }}>
+                          {tr(
+                            'Google Pay, PhonePe, Paytm या BHIM UPI द्वारा स्कैन करें',
+                            'Google Pay, PhonePe, Paytm یا BHIM ایپ سے اسکین کریں',
+                            'Scan using Google Pay, PhonePe, Paytm, or BHIM UPI'
+                          )}
+                        </p>
+                      </div>
+                    ) : (
+                    <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-4 space-y-2">
                         <div className="space-y-1.5 text-xs">
                           {accountDetails.account_holder_name && (
                             <p className="font-bold text-slate-800 dark:text-slate-100">{accountDetails.account_holder_name}</p>
@@ -1366,8 +1590,8 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
                             </button>
                           )}
                         </div>
-                      )}
                     </div>
+                    )
                   )}
 
                   {/* UTR Number */}
@@ -2022,6 +2246,144 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
                 )}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Verify Confirmation Modal (matching UTR Audit) */}
+      {verifyTarget && (
+        <div
+          className="fixed inset-0 z-[105] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          onClick={() => !actionLoadingId && setVerifyTarget(null)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-sm shadow-2xl p-6 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-16 h-16 rounded-full bg-slate-50 dark:bg-slate-800 flex items-center justify-center mx-auto mb-4">
+              <AlertTriangle className="w-8 h-8 text-amber-500" />
+            </div>
+            <h3 className="font-black text-slate-900 dark:text-white mb-2 text-lg">
+              {tr('कार्रवाई की पुष्टि करें', 'عمل کی تصدیق کریں', 'Confirm Action')}
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mb-2">
+              {tr(
+                'क्या आप वाकई इस भुगतान को सत्यापित करना चाहते हैं?',
+                'کیا آپ واقعی اس ادائیگی کی تصدیق کرنا चाहते ہیں؟',
+                'Are you sure you want to verify this payment?'
+              )}
+            </p>
+            <p className="text-xs font-bold text-slate-800 dark:text-slate-200 mb-6">
+              {verifyTarget.memberType === 'secondary' && verifyTarget.femaleMemberName
+                ? verifyTarget.femaleMemberName
+                : verifyTarget.donorName}{' '}
+              • <span className="text-emerald-600 dark:text-emerald-400">₹{Number(verifyTarget.amountINR || 0).toLocaleString('en-IN')}</span>
+              {verifyTarget.utrNumber ? ` • UTR: ${verifyTarget.utrNumber}` : ''}
+            </p>
+            <div className="flex gap-3 justify-center">
+              <button
+                type="button"
+                onClick={() => setVerifyTarget(null)}
+                disabled={Boolean(actionLoadingId)}
+                className="cursor-pointer px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors disabled:opacity-50"
+              >
+                {tr('रद्द करें', 'منسوخ کریں', 'Cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmVerify}
+                disabled={Boolean(actionLoadingId)}
+                className="cursor-pointer px-6 py-2 rounded-xl text-white font-bold text-xs transition-colors flex items-center justify-center min-w-[120px] bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50"
+              >
+                {actionLoadingId === verifyTarget.id
+                  ? tr('प्रक्रिया जारी है...', 'جاری ہے...', 'Processing...')
+                  : tr('हाँ, सत्यापित करें', 'ہاں، تصدیق کریں', 'Yes, Verify')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reject Reason Modal */}
+      {rejectTarget && (
+        <div
+          className="fixed inset-0 z-[105] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          onClick={() => setRejectTarget(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                {tr('भुगतान अस्वीकार करें', 'ادائیگی مسترد کریں', 'Reject Monthly Payment')}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setRejectTarget(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              {rejectTarget.donorName} • ₹{Number(rejectTarget.amountINR || 0).toLocaleString('en-IN')}
+              {rejectTarget.utrNumber ? ` • UTR: ${rejectTarget.utrNumber}` : ''}
+            </p>
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+                {tr('अस्वीकृति का कारण (वैकल्पिक)', 'مسترد کرنے کی وجہ (اختیاری)', 'Rejection Reason (Optional)')}
+              </label>
+              <textarea
+                rows={3}
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder={tr('जैसे: UTR मेल नहीं खाया / अमान्य स्क्रीनशॉट...', 'مثلاً: UTR میچ نہیں ہوا / غلط اسکرین شاٹ...', 'e.g. UTR mismatch / unclear screenshot...')}
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white outline-none focus:border-rose-500"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setRejectTarget(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
+              >
+                {tr('रद्द करें', 'منسوخ', 'Cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={actionLoadingId === rejectTarget.id}
+                onClick={handleConfirmReject}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer disabled:opacity-50"
+              >
+                {actionLoadingId === rejectTarget.id
+                  ? tr('प्रक्रिया जारी...', 'جاری ہے...', 'Rejecting...')
+                  : tr('अस्वीकार करें', 'مسترد کریں', 'Confirm Reject')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Screenshot Preview Modal */}
+      {previewScreenshotUrl && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+          onClick={() => setPreviewScreenshotUrl(null)}
+        >
+          <div className="relative max-w-2xl w-full max-h-[85vh] flex flex-col items-center" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => setPreviewScreenshotUrl(null)}
+              className="self-end mb-2 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={previewScreenshotUrl}
+              alt="Payment Proof"
+              className="max-h-[78vh] w-auto rounded-2xl border border-white/20 shadow-2xl object-contain bg-slate-900"
+            />
           </div>
         </div>
       )}

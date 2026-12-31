@@ -1,9 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 
-export const VIDEO_PRIMARY_SCHEMA = process.env.NEXT_PUBLIC_SUPABASE_SCHEMA || 'dev';
+export const VIDEO_PRIMARY_SCHEMA = process.env.NEXT_PUBLIC_SUPABASE_SCHEMA || 'public';
 export const VIDEO_CANDIDATE_TABLES = ['video_upload', 'video_uploads', 'video upload'];
-export const VIDEO_SCHEMAS =
-  VIDEO_PRIMARY_SCHEMA === 'dev' ? ['dev', 'public'] : ['public', 'dev'];
+export const VIDEO_SCHEMAS = [VIDEO_PRIMARY_SCHEMA];
 
 export function getVideoSupabaseClient(schema: string) {
   const supabaseUrl =
