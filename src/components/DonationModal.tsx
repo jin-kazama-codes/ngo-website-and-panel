@@ -509,11 +509,8 @@ export const DonationModal: React.FC<DonationModalProps> = ({
           : `TXN${Math.floor(100000000 + Math.random() * 900000000)}`;
       const finalPaymentMethod =
         paymentMethod === 'Razorpay' && paymentProof ? paymentProof.paymentMethodLabel : paymentMethod;
-      const isOutside = isOutsideCommunity || !activeCampaign || Boolean(
-        registeredCity &&
-        activeCampaign &&
-        !isMatchUserCity(activeCampaign)
-      );
+      // Only treat as outside-community/general when the user explicitly toggled it or no campaign is selected
+      const isOutside = isOutsideCommunity || !activeCampaign;
       const donationData: Omit<Donation, 'id'> & {
         razorpayOrderId?: string;
         razorpayPaymentId?: string;
