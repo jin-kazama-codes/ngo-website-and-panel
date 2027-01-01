@@ -146,7 +146,9 @@ export async function POST(request: Request) {
     const nowIso = now.toISOString();
     const billingMonth = String(body.billingMonth || body.billing_month || getBillingMonthKey(now)).trim();
 
-    // Idempotency check by UTR / payment ID
+    const razorpayPaymentId = String(body.razorpayPaymentId || body.razorpay_payment_id || '').trim();
+
+    // Idempotency check by UTR / Razorpay payment ID
     if (utrNumber) {
       const { data: existing } = await supabaseAdmin
         .from('monthly_payments')
@@ -157,6 +159,18 @@ export async function POST(request: Request) {
 
       if (existing) {
         return corsJson({ success: true, data: existing, duplicate: true });
+      }
+    }
+    if (razorpayPaymentId) {
+      const { data: existingRzp } = await supabaseAdmin
+        .from('monthly_payments')
+        .select('*')
+        .eq('razorpay_payment_id', razorpayPaymentId)
+        .limit(1)
+        .maybeSingle();
+
+      if (existingRzp) {
+        return corsJson({ success: true, data: existingRzp, duplicate: true });
       }
     }
 
