@@ -174,6 +174,32 @@ export async function POST(request: Request) {
       }
     }
 
+    let resolvedAvatar: string | null = body.donorAvatar || body.donor_avatar || null;
+    if (!resolvedAvatar && memberType === 'secondary' && rawFemaleMemberId) {
+      try {
+        const { data: fRow } = await supabaseAdmin
+          .from('female_members')
+          .select('photo_url')
+          .eq('id', rawFemaleMemberId)
+          .maybeSingle();
+        if (fRow?.photo_url) resolvedAvatar = fRow.photo_url;
+      } catch {
+        // ignore lookup error
+      }
+    }
+    if (!resolvedAvatar && userId) {
+      try {
+        const { data: uRow } = await supabaseAdmin
+          .from('users')
+          .select('avatar')
+          .eq('id', userId)
+          .maybeSingle();
+        if (uRow?.avatar) resolvedAvatar = uRow.avatar;
+      } catch {
+        // ignore lookup error
+      }
+    }
+
     const newRecord: Record<string, any> = {
       id: body.id || `mp_${Date.now()}_${Math.floor(100 + Math.random() * 900)}`,
       transaction_id: body.transactionId || body.transaction_id || `TXN${Date.now()}`,
@@ -183,7 +209,7 @@ export async function POST(request: Request) {
       donor_id: userId,
       donor_name: donorName,
       donor_role: body.donorRole || body.donor_role || 'member',
-      donor_avatar: body.donorAvatar || body.donor_avatar || null,
+      donor_avatar: resolvedAvatar,
       member_type: memberType,
       payment_type: paymentType,
       female_member_id: rawFemaleMemberId,
