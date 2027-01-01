@@ -64,6 +64,24 @@ export async function POST(request: Request) {
             const paidAtIso = epochSecondsToIso(payEntity.created_at) || new Date().toISOString();
             const billingMonth = String(notes.billingMonth || getBillingMonthKey(new Date(paidAtIso))).trim();
 
+            let resolvedAvatar: string | null = null;
+            if (memberType === 'secondary' && femaleMemberId) {
+              const { data: fRow } = await supabaseAdmin
+                .from('female_members')
+                .select('photo_url')
+                .eq('id', femaleMemberId)
+                .maybeSingle();
+              if (fRow?.photo_url) resolvedAvatar = fRow.photo_url;
+            }
+            if (!resolvedAvatar && userId) {
+              const { data: uRow } = await supabaseAdmin
+                .from('users')
+                .select('avatar')
+                .eq('id', userId)
+                .maybeSingle();
+              if (uRow?.avatar) resolvedAvatar = uRow.avatar;
+            }
+
             await supabaseAdmin.from('monthly_payments').insert({
               id: `mp_${Date.now()}_${Math.floor(100 + Math.random() * 900)}`,
               transaction_id: rzpPaymentId,
@@ -72,6 +90,7 @@ export async function POST(request: Request) {
               donor_id: userId || null,
               donor_name: donorName,
               donor_role: String(notes.donorRole || 'member'),
+              donor_avatar: resolvedAvatar,
               member_type: memberType,
               payment_type: paymentType,
               female_member_id: femaleMemberId,

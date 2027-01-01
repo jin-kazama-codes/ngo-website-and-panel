@@ -266,6 +266,7 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
           donorId: activeUser?.id,
           donorName,
           donorRole: activeUser?.role || 'member',
+          donorAvatar: payMemberType === 'secondary' ? (selectedFemale?.photo_url || activeUser?.avatar) : activeUser?.avatar,
           memberType: payMemberType,
           paymentType: payMemberType === 'secondary' ? 'female_monthly' : 'member_monthly',
           femaleMemberId: selectedFemale?.id,
@@ -303,6 +304,7 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
         donorId: activeUser?.id,
         donorName,
         donorRole: activeUser?.role || 'member',
+        donorAvatar: payMemberType === 'secondary' ? (selectedFemale?.photo_url || activeUser?.avatar) : activeUser?.avatar,
         memberType: payMemberType,
         paymentType: payMemberType === 'secondary' ? 'female_monthly' : 'member_monthly',
         femaleMemberId: selectedFemale?.id,
@@ -1116,13 +1118,43 @@ export const MonthlyPaymentsTab: React.FC<MonthlyPaymentsTabProps> = ({
                           </span>
                         </td>
 
-                        <td className="px-3 py-3 min-w-[160px]">
-                          <p className="text-xs font-bold text-slate-900 dark:text-white truncate max-w-[230px]">
-                            {isSecondary && rec.femaleMemberName ? rec.femaleMemberName : rec.donorName}
-                          </p>
-                          <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate max-w-[230px]">
-                            {isSecondary ? `${tr('प्राथमिक:', 'پرائمری:', 'Primary:')} ${rec.donorName}` : rec.campaignTitle}
-                          </p>
+                        <td className="px-3 py-3 min-w-[190px]">
+                          {(() => {
+                            const displayName = isSecondary && rec.femaleMemberName ? rec.femaleMemberName : rec.donorName;
+                            const recUserId = rec.userId || rec.user_id || rec.donorId;
+                            const matchedFemale = isSecondary
+                              ? allFemaleMembers.find((f) => f.id === (rec.femaleMemberId || rec.female_member_id))
+                              : undefined;
+                            const matchedUser = recUserId
+                              ? allUsers.find((u) => u.id === recUserId)
+                              : undefined;
+                            const avatarSrc =
+                              rec.donorAvatar ||
+                              (isSecondary ? matchedFemale?.photo_url : matchedUser?.avatar) ||
+                              matchedUser?.avatar;
+                            const fallbackUrl = `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName || 'M')}&background=random`;
+
+                            return (
+                              <div className="flex items-center gap-2.5">
+                                <img
+                                  src={avatarSrc && !avatarSrc.startsWith('file://') ? avatarSrc : fallbackUrl}
+                                  alt=""
+                                  onError={(e) => {
+                                    (e.currentTarget as HTMLImageElement).src = fallbackUrl;
+                                  }}
+                                  className="w-8 h-8 rounded-full object-cover ring-1 ring-slate-200 dark:ring-slate-700 shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <p className="text-xs font-bold text-slate-900 dark:text-white truncate max-w-[210px]">
+                                    {displayName}
+                                  </p>
+                                  <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate max-w-[210px]">
+                                    {isSecondary ? `${tr('प्राथमिक:', 'پرائمری:', 'Primary:')} ${rec.donorName}` : rec.campaignTitle}
+                                  </p>
+                                </div>
+                              </div>
+                            );
+                          })()}
                           {breakdown && breakdown.length > 0 && (
                             <div className="flex flex-wrap gap-1 mt-0.5">
                               {breakdown.map((b, bIdx) => (
