@@ -393,14 +393,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const getSidebarMenus = () => {
     let commonMenus: { id: string; label: string; icon: any }[] = [
       { id: 'overview', label: t('admin.tabOverview', 'Dashboard Overview'), icon: LayoutDashboard },
-    ];
-
-    if (!isSuperOrExecGroup) {
-      commonMenus.push({
+      {
         id: 'my_donations',
         label: t('admin.tabDonations', 'My Donations Receipts'),
         icon: CreditCard,
-      });
+      },
+    ];
+
+    if (!isSuperOrExecGroup) {
       commonMenus.push({
         id: 'monthly_payments',
         label: t('admin.tabMonthlyPayments', 'Monthly Payment'),
